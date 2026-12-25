@@ -223,6 +223,8 @@
       dataset: serial,
       ui: {
         selectedChrom: state.selectedChrom,
+        plotScope: state.plotScope,
+        zoomRange: state.zoomRange,
         windowKb: state.windowKb,
         stepKb: state.stepKb,
         minDepth: state.minDepth,

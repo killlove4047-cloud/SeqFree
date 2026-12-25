@@ -22,7 +22,7 @@ class TestPortable(unittest.TestCase):
 
     def test_portable_assets_present(self):
         core_assets = [
-            "PhenoBSA.exe", "Launch_PhenoBSA_Debug.bat", "app/static/guide.js", "app/static/guide.css",
+            "SeqFree.exe", "Launch_SeqFree_Debug.bat", "app/static/guide.js", "app/static/guide.css",
             "app/upstream_fast.sh", "app/data/cloned_genes_kb.json.gz",
             "scripts/wsl_setup/setup_bioenv.sh", "scripts/wsl_setup/post_reboot_setup_wsl.ps1",
         ]
@@ -85,6 +85,7 @@ class TestPortable(unittest.TestCase):
                     patch.object(wi, "probe_windows_wsl_features", return_value={}), \
                     patch.object(wi, "choose_best_wsl_drive", return_value=("F:",400)), \
                     patch.object(wi, "find_cached_file", return_value="/tmp/example with spaces.sh"), \
+                    patch.object(wi.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
                     patch.object(self.setup, "_run_stream", return_value=0) as runner:
                 self.setup._worker("mutmap")
                 runner.assert_called_once()
@@ -105,7 +106,8 @@ class TestPortable(unittest.TestCase):
                 headers.append((b"x-phenobsa-confirm", b"uefi-restart"))
             return Request({"type":"http","scheme":"http","path":"/api/upstream/setup/reboot-bios",
                             "headers": headers,"method":"POST","query_string":b""})
-        with patch.object(main, "reboot_to_uefi_bios", return_value={"ok":True}) as action, \
+        from app.routers import upstream as up_router
+        with patch.object(up_router, "reboot_to_uefi_bios", return_value={"ok":True}) as action, \
                 patch.object(main.wsl_installer, "get_status", return_value={"state":"idle"}) as status:
             for site, confirmed, expected in [("https://other.invalid",True,403),
                                                (origin,False,403),(origin,True,409)]:

@@ -46,7 +46,31 @@ def _get_memory_info_bytes() -> tuple[int, int]:
             pass
         return 0, 0
 
-    # Linux / macOS 兜底
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+            tot_out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True, timeout=3).strip()
+            total = int(tot_out) if tot_out.isdigit() else 0
+            avail = int(total * 0.5) if total > 0 else 0
+            try:
+                vm_out = subprocess.check_output(["vm_stat"], text=True, timeout=3)
+                m_ps = re.search(r"page size of (\d+) bytes", vm_out)
+                page_size = int(m_ps.group(1)) if m_ps else 4096
+                free_pages = 0
+                for key in ("Pages free", "Pages inactive", "Pages speculative"):
+                    m_pg = re.search(rf"^{re.escape(key)}:\s+(\d+)\.", vm_out, re.M)
+                    if m_pg:
+                        free_pages += int(m_pg.group(1))
+                if free_pages > 0:
+                    avail = min(total, free_pages * page_size) if total > 0 else free_pages * page_size
+            except Exception:
+                pass
+            if total > 0:
+                return total, avail
+        except Exception:
+            pass
+
+    # Linux 兜底
     try:
         total_kb = avail_kb = 0
         with open("/proc/meminfo", "r", encoding="ascii", errors="ignore") as fh:
@@ -336,26 +360,31 @@ def evaluate_hardware_profile(
             ),
             "summary_en": (
                 f"High RAM ({total_ram_gb:.0f} GB) and disk ({max_free_gb:.0f} GB) support local maize FASTQ alignment; "
-                "for hexaploid wheat (~14.5 Gb), export the HPC script bundle and import the resulting VCF back into PhenoBSA."
+                "for hexaploid wheat (~14.5 Gb), export the HPC script bundle and import the resulting VCF back into SeqFree."
             ),
         }
     elif total_ram_gb >= 30.0 and max_free_gb >= 200.0:
+        is_win = sys.platform == "win32"
         cap_fq_large = {
             "id": "fastq_large",
             "title": "玉米 (~2.3 Gb) / 小麦 (~14.5 Gb) 等大基因组 FASTQ 本机比对",
             "title_en": "Large-Genome FASTQ Alignment: Maize (~2.3 Gb) / Wheat (~14.5 Gb)",
             "status": "capable",
-            "badge": "玉米可调优运行",
-            "badge_en": "Maize Tunable",
-            "requirement": "玉米需 WSL2 内存 ≥ 20 GB + 硬盘 ≥ 200 GB",
-            "requirement_en": "Maize requires WSL2 RAM ≥ 20 GB + ≥ 200 GB Free Disk",
+            "badge": "玉米可调优运行" if is_win else "大内存建议",
+            "badge_en": "Maize Tunable" if is_win else "High-RAM Note",
+            "requirement": "玉米需 WSL2 内存 ≥ 20 GB + 硬盘 ≥ 200 GB" if is_win else "玉米需本机可用内存 ≥ 20 GB + 硬盘 ≥ 200 GB",
+            "requirement_en": "Maize requires WSL2 RAM ≥ 20 GB + ≥ 200 GB Free Disk" if is_win else "Maize requires ≥ 20 GB RAM + ≥ 200 GB Free Disk",
             "summary": (
                 f"物理内存 {total_ram_gb:.0f} GB 与硬盘 {max_free_gb:.0f} GB 具备运行玉米的基础条件，"
                 f"但当前 WSL2 限额约 {wsl_ram_gb:.0f} GB；如需在本机跑玉米 FASTQ，建议在 %USERPROFILE%\\.wslconfig 中设置 memory=22GB 后重启 WSL2；小麦仍推荐走服务器脚本。"
+                if is_win
+                else f"物理内存 {total_ram_gb:.0f} GB 与硬盘 {max_free_gb:.0f} GB 具备运行玉米的基础条件（当前本机实时可用约 {avail_ram_gb:.1f} GB）；跑玉米前建议关闭高占内存应用，小麦仍推荐走 Linux 服务器脚本。"
             ),
             "summary_en": (
                 f"Physical RAM ({total_ram_gb:.0f} GB) and disk ({max_free_gb:.0f} GB) can support maize once WSL2 cap (~{wsl_ram_gb:.0f} GB) "
                 "is raised via memory=22GB in %USERPROFILE%\\.wslconfig; wheat remains recommended for Linux HPC script export."
+                if is_win
+                else f"Physical RAM ({total_ram_gb:.0f} GB) and disk ({max_free_gb:.0f} GB) can support maize (~{avail_ram_gb:.1f} GB free now); close heavy apps before running maize, and use Linux HPC for wheat."
             ),
         }
     else:
@@ -369,7 +398,7 @@ def evaluate_hardware_profile(
             "requirement": "需 ≥ 32–64 GB 内存 · ≥ 250 GB 空余硬盘",
             "requirement_en": "Requires ≥ 32–64 GB RAM · ≥ 250 GB Free Disk",
             "summary": "玉米/小麦全基因组比对对内存与临时盘要求极高，建议点击「Raw/Clean Data」生成标准化 Linux 服务器脚本包，由服务器产出 VCF 后拖入本工作台秒出图。",
-            "summary_en": "Whole-genome maize/wheat alignment requires heavy RAM and scratch storage. Generate the standardized Linux server script bundle in Setup, then drop the resulting VCF into PhenoBSA.",
+            "summary_en": "Whole-genome maize/wheat alignment requires heavy RAM and scratch storage. Generate the standardized Linux server script bundle in Setup, then drop the resulting VCF into SeqFree.",
         }
 
     # ── 综合评级与个性化可落地建议清单 ──
@@ -405,7 +434,7 @@ def evaluate_hardware_profile(
                         f"将自动把缓存重定向至剩余空间最大的 {best_work_drive['drive']} 盘（剩余 {best_work_drive['free_gb']:.1f} GB），确保 C 盘安全。"
                     ),
                     "detail_en": (
-                        f"Avoid placing raw FASTQ files on C:. PhenoBSA automatically routes WSL2 installs and large alignment scratch files "
+                        f"Avoid placing raw FASTQ files on C:. SeqFree automatically routes WSL2 installs and large alignment scratch files "
                         f"to {best_work_drive['drive']} ({best_work_drive['free_gb']:.1f} GB free) to keep your system drive safe."
                     ),
                 })
@@ -469,27 +498,45 @@ def evaluate_hardware_profile(
             "detail_en": "Instant local VCF mapping, multi-algorithm cross-validation (G'/ED⁴), 5-species phenotype linking, and KASP primer design run effortlessly; <16 GB RAM is not suited for local whole-genome alignment.",
         })
     elif total_ram_gb < 24.0:
+        is_win = sys.platform == "win32"
         recommendations.append({
             "level": "info",
-            "title": f"物理内存 {total_ram_gb:.1f} GB（WSL2 默认可用约 {wsl_ram_gb:.1f} GB）：建议开启低内存护航",
-            "title_en": f"Physical RAM {total_ram_gb:.1f} GB (~{wsl_ram_gb:.1f} GB WSL2 Cap): OOM-Safe Guard Active",
-            "detail": "本工作台会自动把 samtools sort 约束为 2–4 线程 × 256–512M，防止 16 GB 电脑内存溢出；运行水稻 Clean Data 时请优先选择 minibwa（勿选高内存 bwa-mem2），并适当关闭浏览器多余标签页。",
-            "detail_en": "PhenoBSA automatically caps samtools sort to 2–4 threads × 256–512M to prevent OOM on 16 GB systems. Prefer minibwa over bwa-mem2 and close heavy browser tabs.",
+            "title": (
+                f"物理内存 {total_ram_gb:.1f} GB（WSL2 默认可用约 {wsl_ram_gb:.1f} GB）：建议开启低内存护航"
+                if is_win
+                else f"物理内存 {total_ram_gb:.1f} GB（本机原生可用，当前空闲 {avail_ram_gb:.1f} GB）：已开启低内存护航"
+            ),
+            "title_en": (
+                f"Physical RAM {total_ram_gb:.1f} GB (~{wsl_ram_gb:.1f} GB WSL2 Cap): OOM-Safe Guard Active"
+                if is_win
+                else f"Physical RAM {total_ram_gb:.1f} GB (Native, {avail_ram_gb:.1f} GB Free): OOM-Safe Guard Active"
+            ),
+            "detail": "运行时依据可用内存调整排序线程和每线程内存。空间或内存有限时，建议使用 minibwa，关闭占用内存较多的程序，并保留自动分配设置。",
+            "detail_en": "Sort threads and memory are adjusted at runtime. Prefer minibwa and close memory-intensive programs.",
         })
     else:
+        is_win = sys.platform == "win32"
         wsl_note = "已自定义 .wslconfig" if wsl_ram_custom else "Windows WSL2 默认分配 50% 物理内存"
         wsl_note_en = "custom .wslconfig" if wsl_ram_custom else "default 50% Windows WSL2 allocation"
         recommendations.append({
             "level": "ok",
-            "title": f"内存充裕：{total_ram_gb:.1f} GB 物理内存（WSL2 约 {wsl_ram_gb:.1f} GB，{wsl_note}）",
-            "title_en": f"Ample Memory: {total_ram_gb:.1f} GB RAM (~{wsl_ram_gb:.1f} GB WSL2 Cap, {wsl_note_en})",
+            "title": (
+                f"内存充裕：{total_ram_gb:.1f} GB 物理内存（WSL2 约 {wsl_ram_gb:.1f} GB，{wsl_note}）"
+                if is_win
+                else f"内存充裕：{total_ram_gb:.1f} GB 物理内存（macOS/Linux 本机原生可用，无需 WSL2 虚拟机）"
+            ),
+            "title_en": (
+                f"Ample Memory: {total_ram_gb:.1f} GB RAM (~{wsl_ram_gb:.1f} GB WSL2 Cap, {wsl_note_en})"
+                if is_win
+                else f"Ample Memory: {total_ram_gb:.1f} GB Native RAM (No WSL2 VM cap)"
+            ),
             "detail": (
-                f"搭配 {cpu_cores} 核 CPU 与自动内存防爆策略（推荐 {rec_threads} 线程 / sort {rec_sort_mem}），"
-                "可稳定流畅运行水稻/拟南芥/番茄/大豆全基因组 Clean/Raw Data 端到端一键定位。"
+                f"检测到 {cpu_cores} 个逻辑核。默认按 {'WSL2 ' if is_win else '本机'}运行时资源自动分配，"
+                "空间和内存充足时可并行处理两个样本。"
             ),
             "detail_en": (
-                f"Paired with {cpu_cores} logical CPU cores and runtime OOM-safe capping (auto-tuned: {rec_threads} threads / sort {rec_sort_mem}), "
-                "this workstation smoothly executes end-to-end Clean/Raw FASTQ mapping for rice, Arabidopsis, tomato, and soybean."
+                f"Detected {cpu_cores} logical cores. Threads and sort memory are assigned at runtime. "
+                "Two samples can run together when resources allow."
             ),
         })
 
@@ -500,8 +547,8 @@ def evaluate_hardware_profile(
             "level": "info",
             "title": f"小贴士：当前工作台位于 C 盘，长期使用可整体移至 {best_work_drive['drive']} 盘",
             "title_en": f"Tip: Portable App Is Currently on C: — Move Anytime to {best_work_drive['drive']}",
-            "detail": f"便携版支持绿色免安装任意移动，将整个文件夹剪切到 {best_work_drive['drive']}\\PhenoBSA 后直接双击 PhenoBSA.exe 即可继续使用（历史任务与设置不丢失）。",
-            "detail_en": f"PhenoBSA is 100% portable: move the entire folder to {best_work_drive['drive']}\\PhenoBSA and double-click PhenoBSA.exe to keep all history and settings intact.",
+            "detail": f"便携版支持绿色免安装任意移动，将整个文件夹剪切到 {best_work_drive['drive']}\\SeqFree 后直接双击 SeqFree.exe 即可继续使用（历史任务与设置不丢失）。",
+            "detail_en": f"SeqFree is 100% portable: move the entire folder to {best_work_drive['drive']}\\SeqFree and double-click SeqFree.exe to keep all history and settings intact.",
         })
 
     return {
@@ -528,6 +575,95 @@ def evaluate_hardware_profile(
         "headline_en": headline_en,
         "capabilities": [cap_vcf, cap_fq_small, cap_fq_large],
         "recommendations": recommendations,
+    }
+
+
+def get_cpu_model_name() -> str:
+    """轻量读取当前主机 CPU 型号名称（无外部耗时子进程，失败时优雅回退）。"""
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as key:
+                name, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                cleaned = re.sub(r"\s+", " ", str(name or "")).strip()
+                if cleaned:
+                    return cleaned
+        except Exception:
+            pass
+    elif sys.platform == "darwin":
+        try:
+            import subprocess
+
+            out = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                text=True,
+                timeout=2,
+            ).strip()
+            cleaned = re.sub(r"\s+", " ", out).strip()
+            if cleaned:
+                return cleaned
+        except Exception:
+            pass
+    else:
+        try:
+            with open("/proc/cpuinfo", "r", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if line.lower().startswith("model name") and ":" in line:
+                        cleaned = re.sub(r"\s+", " ", line.split(":", 1)[1]).strip()
+                        if cleaned:
+                            return cleaned
+        except Exception:
+            pass
+    fallback = re.sub(r"\s+", " ", str(platform.processor() or platform.machine() or "")).strip()
+    return fallback or "Unknown CPU"
+
+
+def get_os_display_name() -> str:
+    """返回简洁可读的操作系统与架构名称（例如 Windows 11 (x64)）。"""
+    arch = platform.machine() or ""
+    if arch.upper() in ("AMD64", "X86_64"):
+        arch_disp = "x64"
+    elif arch.upper() in ("ARM64", "AARCH64"):
+        arch_disp = "arm64"
+    else:
+        arch_disp = arch
+    suffix = f" ({arch_disp})" if arch_disp else ""
+    if sys.platform == "win32":
+        try:
+            build = int(getattr(sys.getwindowsversion(), "build", 0) or 0)
+            win_ver = "Windows 11" if build >= 22000 else f"Windows {platform.release() or '10'}"
+            return f"{win_ver}{suffix}"
+        except Exception:
+            return f"Windows{suffix}"
+    if sys.platform == "darwin":
+        ver = platform.mac_ver()[0] or platform.release()
+        return f"macOS {ver}{suffix}".strip()
+    return f"{platform.system()} {platform.release()}{suffix}".strip()
+
+
+def capture_compute_snapshot() -> dict[str, Any]:
+    """快速采集当前运行电脑的硬件环境快照（不扫描磁盘，耗时 <2 ms）。"""
+    cpu_cores = int(os.cpu_count() or 1)
+    total_b, avail_b = _get_memory_info_bytes()
+    total_gb = round(total_b / (1024 ** 3), 1) if total_b > 0 else 0.0
+    avail_gb = round(avail_b / (1024 ** 3), 1) if avail_b > 0 else 0.0
+    wsl_gb: Optional[float] = None
+    wsl_custom = False
+    if sys.platform == "win32":
+        wsl_gb, wsl_custom = _parse_wslconfig_memory_gb(total_gb)
+    return {
+        "os": get_os_display_name(),
+        "cpu_model": get_cpu_model_name(),
+        "cpu_cores": cpu_cores,
+        "ram_total_gb": total_gb,
+        "ram_avail_gb": avail_gb,
+        "wsl_ram_gb": wsl_gb,
+        "wsl_custom_configured": bool(wsl_custom),
+        "python_version": platform.python_version(),
     }
 
 
@@ -558,7 +694,8 @@ def format_terminal_report(report: dict[str, Any]) -> str:
         "  [硬件预检] 本机内存与硬盘容量评估报告",
         "------------------------------------------------------------",
         f"  CPU 核心   : {report['cpu_cores']} 逻辑核（推荐比对线程: {report['recommended_params']['threads']}）",
-        f"  物理内存   : {ram['total_gb']:.1f} GB（当前可用 {ram['avail_gb']:.1f} GB；WSL2 预计可用约 {ram['wsl_effective_gb']:.1f} GB）",
+        f"  物理内存   : {ram['total_gb']:.1f} GB（当前可用 {ram['avail_gb']:.1f} GB"
+        + (f"；WSL2 预计可用约 {ram['wsl_effective_gb']:.1f} GB）" if sys.platform == "win32" else "；本机原生可用）"),
         "  本地硬盘   :",
     ]
     for d in report["drives"]:

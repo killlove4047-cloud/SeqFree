@@ -1,3 +1,4 @@
+# Modified for PhenoBSA 1.3.8 on 2026-12-14 to reuse filtered VCF records and site metadata.
 """Biallelic variant filtering, F2 / MutMap+ exact PMF & null simulation, and SNP-index computation."""
 
 from functools import lru_cache
@@ -250,8 +251,14 @@ def _exact_f2_bulk_pmf(depth, n_bulk):
     if np.any(mid):
         fm = f[mid][None, :]
         pkm = pk[mid]
-        log_b = lc_d + x * np.log(fm) + (depth - x) * np.log(1.0 - fm)
-        out += np.exp(log_b) @ pkm
+        # Limit broadcast temporary matrices, preserving the exact PMF.
+        log_f, log_1f = np.log(fm), np.log1p(-fm)
+        block_rows = max(1, 262144 // max(1, fm.size))
+        for start in range(0, depth + 1, block_rows):
+            stop = min(depth + 1, start + block_rows)
+            xb = x[start:stop]
+            log_b = lc_d[start:stop] + xb * log_f + (depth - xb) * log_1f
+            out[start:stop] += np.exp(log_b) @ pkm
     out /= out.sum()
     return out
 
@@ -292,6 +299,8 @@ def exact_f2_depth(depth, n_bulk, min_snpindex):
 def exact_mutmap_plus_pair(wt_depth, mut_depth, n_wt_bulk, n_mut_bulk, min_snpindex):
     """Exact analytical two-bulk F2 null threshold (p99, p95) for MutMap+ |s2 - s1|."""
     d1, d2 = int(wt_depth), int(mut_depth)
+    if (d1 + 1) * (d2 + 1) > 2000000:
+        raise ValueError('Exact two-bulk depth matrix exceeds safe budget (2,000,000 cells). Reduce maximum depth or explicitly choose simulated null thresholds; no automatic method change.')
     q1 = _exact_f2_bulk_pmf(d1, n_wt_bulk)
     q2 = _exact_f2_bulk_pmf(d2, n_mut_bulk)
     x1 = np.arange(d1 + 1, dtype=np.int64)[:, None]
@@ -492,6 +501,7 @@ def compute_snp_index(
     n_wt_bulk=None,
     seed=None,
     null_method='exact',
+    kept_sites=None,
 ):
     """Filter VCF records, compute exact or simulated null thresholds, write snp_index.tsv & filter_summary.tsv."""
     method = str(null_method or 'exact').strip().lower()
@@ -562,6 +572,8 @@ def compute_snp_index(
                 if line.startswith('#'):
                     continue
                 n_variants += 1
+                if n_variants % 100000 == 0:
+                    print(f"[SNP-index] 已检查 {n_variants:,} 条记录，已保留 {len(kept_records):,} 条", flush=True)
                 cols = line.rstrip('\r\n').split('\t')
                 if len(cols) < 11:
                     discard_counts['malformed'] = discard_counts.get('malformed', 0) + 1
@@ -632,6 +644,9 @@ def compute_snp_index(
                 else:
                     impact = None
 
+                # PhenoBSA local extension: reuse only records that passed every filter.
+                if kept_sites is not None:
+                    kept_sites(cols, rec, s1_fields[gt_pos], s1_fields[ad_pos])
                 kept_records.append((
                     cols[0], int(cols[1]), variant, impact, depth, sim_key, rec['SNPindex']
                 ))

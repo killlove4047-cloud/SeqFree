@@ -29,6 +29,7 @@ def inspect_vcf(vcf_path: str, max_scan_records: int = 250) -> dict[str, Any]:
     file_size = os.path.getsize(vcf_path)
     contigs: list[dict[str, Any]] = []
     samples: list[str] = []
+    is_mutmap_demo = False
     has_ann_header = False
     has_header = False
 
@@ -51,7 +52,9 @@ def inspect_vcf(vcf_path: str, max_scan_records: int = 250) -> dict[str, Any]:
             if not line:
                 continue
             if line.startswith("##"):
-                if line.startswith("##contig="):
+                if line == "##source=MutMapVCFStudioDemo":
+                    is_mutmap_demo = True
+                elif line.startswith("##contig="):
                     id_m = _CONTIG_ID_RE.search(line)
                     len_m = _CONTIG_LEN_RE.search(line)
                     if id_m:
@@ -131,11 +134,18 @@ def inspect_vcf(vcf_path: str, max_scan_records: int = 250) -> dict[str, Any]:
 
     if len(samples) < 2:
         can_run = False
-        checks.append({
-            "level": "error",
-            "title": f"样本列数量不足（当前 {len(samples)} 列）",
-            "detail": "MutMap 至少需要 2 个样本列（亲本/野生型池 + 突变体池）。",
-        })
+        if len(samples) == 1:
+            checks.append({
+                "level": "warn",
+                "title": f"检测到单样本 VCF（{samples[0]}）",
+                "detail": "标准双样本 MutMap 需 2 列；但您可勾选「无亲本单混池 MutMap (vs Reference)」直接以参考基因组作为亲本，或切至「材料对比」模式。",
+            })
+        else:
+            checks.append({
+                "level": "error",
+                "title": f"样本列数量不足（当前 {len(samples)} 列）",
+                "detail": "MutMap 至少需要 1 个突变池样本列（无亲本模式）或 2 个样本列（标准模式）。",
+            })
     elif len(samples) == 2:
         checks.append({
             "level": "ok",
@@ -244,7 +254,9 @@ def inspect_vcf(vcf_path: str, max_scan_records: int = 250) -> dict[str, Any]:
         "path": os.path.abspath(vcf_path),
         "filename": os.path.basename(vcf_path),
         "file_size_bytes": file_size,
+        "is_mutmap_demo": is_mutmap_demo,
         "can_run": can_run,
+        "can_run_single_bulk": bool(has_header and len(samples) >= 1 and scanned > 0 and has_gt and has_ad),
         "samples": sample_stats,
         "default_sample1_index": default_s1,
         "default_sample2_index": default_s2,
@@ -323,6 +335,150 @@ def prepare_two_sample_vcf(
     return dst_vcf_gz, True, msg
 
 
+def synthesize_ref_parent_vcf(
+    src_vcf: str,
+    bulk_sample_idx: int,
+    dst_vcf_gz: str,
+    ems_only: bool = False,
+) -> tuple[str, dict[str, Any], str]:
+    """
+    无亲本单混池 MutMap (vs Reference) 预处理引擎：
+    从单样本或多样本 VCF 中抽取指定突变池列，自动在左侧合成参考基因组纯合亲本列 REF_PARENT (0/0)，
+    可选仅保留 EMS 特征转换 (G>A / C>T) 降低亚系背景噪音，并自动统计全基因组固定 ALT (SNP-index >= 0.95)
+    比例以预警非同源品种背景失配。
+    """
+    samples: list[str] = []
+    with open_text_auto(src_vcf, "rt") as fh:
+        for line in fh:
+            if line.startswith("#CHROM"):
+                cols = line.rstrip("\r\n").split("\t")
+                samples = cols[9:]
+                break
+
+    if not samples:
+        raise ValueError("输入 VCF 不包含任何样本列，无法运行单混池 MutMap。")
+    if bulk_sample_idx < 0 or bulk_sample_idx >= len(samples):
+        bulk_sample_idx = 0
+
+    bulk_name = samples[bulk_sample_idx]
+    col_bulk = 9 + bulk_sample_idx
+    os.makedirs(os.path.dirname(os.path.abspath(dst_vcf_gz)), exist_ok=True)
+
+    total_records = 0
+    kept_records = 0
+    ems_filtered_out = 0
+    eval_depth_sites = 0
+    fixed_alt_sites = 0
+
+    with open_text_auto(src_vcf, "rt") as fin, gzip.open(dst_vcf_gz, "wt", encoding="utf-8", compresslevel=4) as fout:
+        for raw_line in fin:
+            if raw_line.startswith("##"):
+                fout.write(raw_line)
+                continue
+            if raw_line.startswith("#CHROM"):
+                cols = raw_line.rstrip("\r\n").split("\t")
+                fout.write("\t".join(cols[:9] + ["REF_PARENT", bulk_name]) + "\n")
+                continue
+
+            cols = raw_line.rstrip("\r\n").split("\t")
+            if len(cols) <= col_bulk:
+                continue
+            total_records += 1
+
+            ref = cols[3].upper()
+            alt = cols[4].upper()
+            if ems_only:
+                if not ((ref == "G" and alt == "A") or (ref == "C" and alt == "T")):
+                    ems_filtered_out += 1
+                    continue
+
+            fmt_tags = cols[8].split(":")
+            bulk_raw = cols[col_bulk]
+            bulk_vals = bulk_raw.split(":")
+
+            # 解析突变池 AD 以评估全基因组固定 ALT 背景比例，并决定合理的虚拟亲本深度
+            bulk_ref_cnt = 0
+            bulk_alt_cnt = 0
+            if "AD" in fmt_tags:
+                ad_i = fmt_tags.index("AD")
+                if ad_i < len(bulk_vals):
+                    ad_parts = bulk_vals[ad_i].split(",")
+                    if len(ad_parts) >= 2 and ad_parts[0].isdigit() and ad_parts[1].isdigit():
+                        bulk_ref_cnt = int(ad_parts[0])
+                        bulk_alt_cnt = int(ad_parts[1])
+            bulk_dp = bulk_ref_cnt + bulk_alt_cnt
+            if bulk_dp >= 5:
+                eval_depth_sites += 1
+                if (bulk_alt_cnt / bulk_dp) >= 0.95:
+                    fixed_alt_sites += 1
+
+            syn_dp = max(20, min(60, bulk_dp if bulk_dp > 0 else 30))
+            syn_fwd = syn_dp // 2
+            syn_rev = syn_dp - syn_fwd
+            n_alts = len(alt.split(",")) if alt and alt != "." else 1
+            zero_alts = ",".join(["0"] * max(1, n_alts))
+
+            syn_parts: list[str] = []
+            for tag in fmt_tags:
+                if tag == "GT":
+                    syn_parts.append("0/0")
+                elif tag == "DP":
+                    syn_parts.append(str(syn_dp))
+                elif tag == "AD":
+                    syn_parts.append(f"{syn_dp},{zero_alts}")
+                elif tag == "ADF":
+                    syn_parts.append(f"{syn_fwd},{zero_alts}")
+                elif tag == "ADR":
+                    syn_parts.append(f"{syn_rev},{zero_alts}")
+                elif tag == "GQ":
+                    syn_parts.append("99")
+                elif tag == "PL":
+                    syn_parts.append("0,60,255" if n_alts == 1 else ".")
+                else:
+                    syn_parts.append(".")
+
+            syn_sample = ":".join(syn_parts)
+            fout.write("\t".join(cols[:9] + [syn_sample, bulk_raw]) + "\n")
+            kept_records += 1
+
+    fixed_ratio = round(fixed_alt_sites / eval_depth_sites, 4) if eval_depth_sites > 0 else 0.0
+    high_bg_warn = bool(eval_depth_sites >= 50 and fixed_ratio >= 0.35)
+    warning_zh = ""
+    warning_en = ""
+    if high_bg_warn:
+        pct = round(fixed_ratio * 100.0, 1)
+        warning_zh = (
+            f"检测到全基因组有 {pct}% 的变异位点呈纯合固定 ALT（SNP-index ≥ 0.95，{fixed_alt_sites:,}/{eval_depth_sites:,}）："
+            "强烈提示待测材料与参考基因组存在显著品种/亚系背景差异！单混池无亲本定位易出现全图基线抬高与假阳性峰，强烈建议补充真实野生型亲本（或同背景另一突变池）以扣除背景多态性。"
+        )
+        warning_en = (
+            f"Background mismatch alert: {pct}% of genome-wide variants are fixed ALT (SNP-index ≥ 0.95; {fixed_alt_sites:,}/{eval_depth_sites:,}). "
+            "This strongly suggests non-isogenic cultivar differences against the reference genome, which elevates genome-wide baselines and causes false peaks. "
+            "Please supply the true wild-type parent (or a same-background sibling bulk) to subtract background polymorphisms."
+        )
+
+    audit = {
+        "single_bulk_vs_ref": True,
+        "bulk_sample_name": bulk_name,
+        "ems_only": bool(ems_only),
+        "total_input_records": total_records,
+        "kept_records": kept_records,
+        "ems_filtered_out": ems_filtered_out,
+        "evaluated_depth_sites": eval_depth_sites,
+        "fixed_alt_sites": fixed_alt_sites,
+        "fixed_alt_ratio": fixed_ratio,
+        "high_background_warning": high_bg_warn,
+        "warning_zh": warning_zh,
+        "warning_en": warning_en,
+    }
+    ems_note = f"（已启用 EMS 特征过滤，剔除非 G>A/C>T 位点 {ems_filtered_out:,} 条）" if ems_only else ""
+    msg = (
+        f"[无亲本单混池模式] 已基于参考基因组合成虚拟亲本列 [REF_PARENT (0/0)] + 突变池 [{bulk_name}]，"
+        f"保留 {kept_records:,} / {total_records:,} 条记录{ems_note}；全基因组固定 ALT (≥0.95) 占比 {round(fixed_ratio * 100.0, 1)}%。"
+    )
+    return dst_vcf_gz, audit, msg
+
+
 def _read_fasta(fasta_path: str) -> dict[str, str]:
     seqs: dict[str, list[str]] = {}
     cur: Optional[str] = None
@@ -383,7 +539,16 @@ def ensure_demo_dataset(sample_dir: str, mutmap_example_dir: str) -> dict[str, A
         shutil.copy2(gff_src, gff_dst)
 
     # 额外构建水稻真实克隆基因表型示范 VCF（涵盖 MSU LOC_Os 与 RAP-DB Os03g 编号，1 秒演示 FunRiceGenes + Oryzabase 联动）
-    if not os.path.isfile(vcf_rice_pheno):
+    need_rice_demo = not os.path.isfile(vcf_rice_pheno)
+    if not need_rice_demo:
+        try:
+            with gzip.open(vcf_rice_pheno, "rt", encoding="utf-8", errors="replace") as fh:
+                head = fh.read(512)
+            if "MutMapStudioRiceClonedPhenoDemo_MSU7v2" not in head:
+                need_rice_demo = True
+        except Exception:
+            need_rice_demo = True
+    if need_rice_demo:
         _write_rice_cloned_pheno_demo_vcf(vcf_rice_pheno)
 
     if os.path.isfile(vcf_std) and os.path.isfile(vcf_plus):
@@ -532,27 +697,27 @@ def ensure_demo_dataset(sample_dir: str, mutmap_example_dir: str) -> dict[str, A
 
 
 def _write_rice_cloned_pheno_demo_vcf(out_vcf_gz: str) -> None:
-    """生成带标准 INFO/ANN 注释的水稻明星克隆基因对比示范 VCF（无需大体积参考基因组即可秒验基因型-表型全貌）。"""
+    """生成带标准 INFO/ANN 注释的水稻明星克隆基因对比示范 VCF（REF 碱基与 MSU7 对齐，支持直接衔接引物设计）。"""
     rows = [
         # (chrom, pos, ref, alt, wt_gt, wt_ad, wt_dp, mat_gt, mat_ad, mat_dp, eff, imp, gname, gid, hgvs_c, hgvs_p)
-        ("Chr1", 38383485, "C", "T", "0/0", "32,0", 32, "1/1", "0,38", 38, "stop_gained", "HIGH", "LOC_Os01g66100", "LOC_Os01g66100", "c.628C>T", "p.Gln210*"),
-        ("Chr2", 8117420, "AG", "A", "0/0", "29,0", 29, "1/1", "0,34", 34, "frameshift_variant", "HIGH", "LOC_Os02g14720", "LOC_Os02g14720", "c.316delG", "p.Ala106fs"),
-        ("Chr3", 16733441, "C", "A", "0/0", "35,0", 35, "1/1", "0,41", 41, "stop_gained", "HIGH", "Os03g0407400", "Os03g0407400", "c.165C>A", "p.Cys55*"),
-        ("Chr6", 1765761, "G", "T", "0/0", "30,0", 30, "1/1", "0,36", 36, "splice_donor_variant", "HIGH", "LOC_Os06g04200", "LOC_Os06g04200", "c.1+1G>T", ""),
-        ("Chr9", 16412055, "G", "A", "0/0", "28,0", 28, "1/1", "0,33", 33, "missense_variant", "MODERATE", "LOC_Os09g26999", "LOC_Os09g26999", "c.421G>A", "p.Gly141Arg"),
-        ("Chr4", 31214280, "A", "G", "0/0", "26,0", 26, "1/1", "0,31", 31, "missense_variant", "MODERATE", "LOC_Os04g52479", "LOC_Os04g52479", "c.698A>G", "p.His233Arg"),
-        ("Chr6", 9337215, "C", "T", "0/0", "31,0", 31, "0/1", "16,18", 34, "missense_variant", "MODERATE", "LOC_Os06g16370", "LOC_Os06g16370", "c.512C>T", "p.Thr171Ile"),
+        ("Chr1", 38383485, "T", "C", "0/0", "32,0", 32, "1/1", "0,38", 38, "stop_gained", "HIGH", "LOC_Os01g66100", "LOC_Os01g66100", "c.628T>C", "p.Gln210*"),
+        ("Chr2", 8117420, "AT", "A", "0/0", "29,0", 29, "1/1", "0,34", 34, "frameshift_variant", "HIGH", "LOC_Os02g14720", "LOC_Os02g14720", "c.316delT", "p.Ala106fs"),
+        ("Chr3", 16733441, "G", "A", "0/0", "35,0", 35, "1/1", "0,41", 41, "stop_gained", "HIGH", "Os03g0407400", "Os03g0407400", "c.165G>A", "p.Cys55*"),
+        ("Chr6", 1765761, "T", "G", "0/0", "30,0", 30, "1/1", "0,36", 36, "splice_donor_variant", "HIGH", "LOC_Os06g04200", "LOC_Os06g04200", "c.1+1T>G", ""),
+        ("Chr9", 16412055, "T", "C", "0/0", "28,0", 28, "1/1", "0,33", 33, "missense_variant", "MODERATE", "LOC_Os09g26999", "LOC_Os09g26999", "c.421T>C", "p.Gly141Arg"),
+        ("Chr4", 31214280, "T", "C", "0/0", "26,0", 26, "1/1", "0,31", 31, "missense_variant", "MODERATE", "LOC_Os04g52479", "LOC_Os04g52479", "c.698T>C", "p.His233Arg"),
+        ("Chr6", 9337215, "A", "G", "0/0", "31,0", 31, "0/1", "16,18", 34, "missense_variant", "MODERATE", "LOC_Os06g16370", "LOC_Os06g16370", "c.512A>G", "p.Thr171Ile"),
         ("Chr11", 21275120, "T", "C", "0/0", "27,0", 27, "1/1", "0,30", 30, "missense_variant", "MODERATE", "LOC_Os11g35500", "LOC_Os11g35500", "c.1489T>C", "p.Ser497Pro"),
-        ("Chr8", 25277890, "G", "A", "0/0", "34,0", 34, "0/1", "17,15", 32, "missense_variant", "MODERATE", "LOC_Os08g39890", "LOC_Os08g39890", "c.470G>A", "p.Arg157His"),
-        ("Chr6", 24367810, "C", "T", "0/0", "25,0", 25, "1/1", "0,29", 29, "synonymous_variant", "LOW", "LOC_Os06g40780", "LOC_Os06g40780", "c.294C>T", "p.Gly98Gly"),
-        ("Chr7", 27721150, "G", "A", "0/0", "33,0", 33, "0/1", "15,17", 32, "missense_variant", "MODERATE", "LOC_Os07g46460", "LOC_Os07g46460", "c.902G>A", "p.Arg301Gln"),
+        ("Chr8", 25277890, "A", "G", "0/0", "34,0", 34, "0/1", "17,15", 32, "missense_variant", "MODERATE", "LOC_Os08g39890", "LOC_Os08g39890", "c.470A>G", "p.Arg157His"),
+        ("Chr6", 24367810, "A", "G", "0/0", "25,0", 25, "1/1", "0,29", 29, "synonymous_variant", "LOW", "LOC_Os06g40780", "LOC_Os06g40780", "c.294A>G", "p.Gly98Gly"),
+        ("Chr7", 27721150, "A", "G", "0/0", "33,0", 33, "0/1", "15,17", 32, "missense_variant", "MODERATE", "LOC_Os07g46460", "LOC_Os07g46460", "c.902A>G", "p.Arg301Gln"),
         # 2 个野生型与材料共有背景位点（测试自动剔除共有多态性）
-        ("Chr1", 1020050, "A", "G", "1/1", "0,30", 30, "1/1", "0,32", 32, "synonymous_variant", "LOW", "LOC_Os01g02600", "LOC_Os01g02600", "c.120A>G", "p.Leu40Leu"),
-        ("Chr2", 5200100, "C", "T", "1/1", "0,28", 28, "1/1", "0,31", 31, "intron_variant", "MODIFIER", "LOC_Os02g09500", "LOC_Os02g09500", "c.210+45C>T", ""),
+        ("Chr1", 1020050, "C", "T", "1/1", "0,30", 30, "1/1", "0,32", 32, "synonymous_variant", "LOW", "LOC_Os01g02600", "LOC_Os01g02600", "c.120C>T", "p.Leu40Leu"),
+        ("Chr2", 5200100, "G", "A", "1/1", "0,28", 28, "1/1", "0,31", 31, "intron_variant", "MODIFIER", "LOC_Os02g09500", "LOC_Os02g09500", "c.210+45G>A", ""),
     ]
     with gzip.open(out_vcf_gz, "wt", encoding="utf-8", compresslevel=6) as fh:
         fh.write("##fileformat=VCFv4.2\n")
-        fh.write("##source=MutMapStudioRiceClonedPhenoDemo\n")
+        fh.write("##source=MutMapStudioRiceClonedPhenoDemo_MSU7v2\n")
         fh.write('##INFO=<ID=ANN,Number=.,Type=String,Description="Functional annotations: \'Allele | Annotation | Annotation_Impact | Gene_Name | Gene_ID | Feature_Type | Feature_ID | Transcript_BioType | Rank | HGVS.c | HGVS.p\'">\n')
         fh.write('##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n')
         fh.write('##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">\n')

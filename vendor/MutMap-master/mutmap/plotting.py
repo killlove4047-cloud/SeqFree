@@ -4,6 +4,7 @@ import gzip
 import os
 import re
 import sys
+import threading
 import warnings
 
 import matplotlib
@@ -18,6 +19,31 @@ from mutmap.index import natural_chrom_key
 
 VECTOR_FORMATS = {'pdf', 'svg', 'svgz', 'eps', 'ps', 'pgf'}
 MAX_RASTER_DIM_PX = 28000
+_PLOT_EXPORT_LOCK = threading.Lock()
+
+# 投稿级统一样式：黑色 L 型坐标轴、朝外刻度、较大字号；PDF/SVG 文字可在 Illustrator 中直接编辑
+_PUB_INK = '#111827'
+_PUB_RC_STYLE = {
+    'font.family': 'sans-serif',
+    'font.sans-serif': ['Arial', 'Helvetica Neue', 'SF Pro Display', 'Segoe UI', 'Microsoft YaHei', 'DejaVu Sans'],
+    'mathtext.default': 'regular',
+    'font.size': 11.5,
+    'text.color': _PUB_INK,
+    'axes.edgecolor': _PUB_INK,
+    'axes.linewidth': 1.1,
+    'axes.labelcolor': _PUB_INK,
+    'xtick.direction': 'out',
+    'ytick.direction': 'out',
+    'xtick.major.size': 4.5,
+    'ytick.major.size': 4.5,
+    'xtick.major.width': 1.0,
+    'ytick.major.width': 1.0,
+    'xtick.color': _PUB_INK,
+    'ytick.color': _PUB_INK,
+    'pdf.fonttype': 42,
+    'ps.fonttype': 42,
+    'svg.fonttype': 'none',
+}
 
 
 def read_contig_lengths(vcf_path):
@@ -26,7 +52,7 @@ def read_contig_lengths(vcf_path):
         return {}
     opener = gzip.open if (vcf_path.endswith('.gz') or vcf_path.endswith('.bgz')) else open
     lengths = {}
-    with opener(vcf_path, 'rt') as vcf_fh:
+    with opener(vcf_path, 'rt', encoding='utf-8', errors='replace') as vcf_fh:
         for line in vcf_fh:
             if line.startswith('#CHROM') or not line.startswith('#'):
                 break
@@ -65,17 +91,18 @@ def filter_and_select_contigs(snp_df, win_df, vcf_path, chroms=None, min_contig_
             )
         )
         present = sorted(present, key=est_len, reverse=True)[:max_contigs]
-        if not chroms:
-            present = sorted(present, key=natural_chrom_key)
+    if not chroms:
+        present = sorted(present, key=natural_chrom_key)
 
     keep = set(present)
     return present, snp_df[snp_df['CHROM'].isin(keep)], win_df[win_df['CHROM'].isin(keep)]
 
 
 def _effective_dpi(fig, requested_dpi, is_vector):
-    if is_vector:
-        return None
     dpi = max(40, int(requested_dpi))
+    if is_vector:
+        # Control rasterized scatter-point resolution inside PDF/SVG vector exports.
+        return max(300, dpi)
     w_in, h_in = fig.get_size_inches()
     max_in = max(float(w_in), float(h_in))
     if max_in * dpi > MAX_RASTER_DIM_PX:
@@ -168,13 +195,14 @@ def _style_chrom_axes(ax):
     ax.set_facecolor('#FFFFFF')
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
-    ax.spines['left'].set_visible(False)
-    ax.spines['bottom'].set_color('#D1D1D6')
-    ax.spines['bottom'].set_linewidth(0.9)
-    ax.yaxis.grid(True, linestyle='-', linewidth=0.65, color='#ECECEF', zorder=0)
+    ax.spines['left'].set_visible(True)
+    ax.spines['left'].set_color(_PUB_INK)
+    ax.spines['left'].set_linewidth(1.1)
+    ax.spines['bottom'].set_color(_PUB_INK)
+    ax.spines['bottom'].set_linewidth(1.1)
+    ax.yaxis.grid(True, linestyle='-', linewidth=0.6, color='#E5E7EB', alpha=0.75, zorder=0)
     ax.xaxis.grid(False)
-    ax.tick_params(axis='y', length=0, pad=6, colors='#6E6E73')
-    ax.tick_params(axis='x', length=3.5, color='#C7C7CC', colors='#6E6E73')
+    ax.tick_params(axis='both', direction='out', length=4.5, width=1.0, pad=5, color=_PUB_INK, labelcolor=_PUB_INK)
     ax.set_axisbelow(True)
 
 
@@ -182,13 +210,14 @@ def _style_manhattan_axes(ax):
     ax.set_facecolor('#FFFFFF')
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
-    ax.spines['left'].set_visible(False)
-    ax.spines['bottom'].set_color('#D1D1D6')
-    ax.spines['bottom'].set_linewidth(0.9)
-    ax.yaxis.grid(True, linestyle='-', linewidth=0.65, color='#ECECEF', zorder=0)
+    ax.spines['left'].set_visible(True)
+    ax.spines['left'].set_color(_PUB_INK)
+    ax.spines['left'].set_linewidth(1.1)
+    ax.spines['bottom'].set_color(_PUB_INK)
+    ax.spines['bottom'].set_linewidth(1.1)
+    ax.yaxis.grid(True, linestyle='-', linewidth=0.6, color='#E5E7EB', alpha=0.75, zorder=0)
     ax.xaxis.grid(False)
-    ax.tick_params(axis='y', length=0, pad=6, colors='#6E6E73')
-    ax.tick_params(axis='x', length=3.5, color='#C7C7CC', colors='#6E6E73')
+    ax.tick_params(axis='both', direction='out', length=4.5, width=1.0, pad=5, color=_PUB_INK, labelcolor=_PUB_INK)
     ax.set_axisbelow(True)
 
 
@@ -380,13 +409,13 @@ def plot_chromosomes(
             ax.plot(xs_m, ys_m, **_line_style_for('mean_SNPindex', line_colors))
 
             ax.axhline(hline_y, linestyle=(0, (4, 4)), linewidth=0.9, color='#AEAEB2', zorder=1.5)
-            ax.set_xlabel('Position (Mbp)', fontsize=9.5, color='#6E6E73', labelpad=5)
-            ax.set_ylabel(ylabel, fontsize=9.5, color='#6E6E73', labelpad=6)
+            ax.set_xlabel('Position (Mbp)', fontsize=12.0, fontweight='normal', color=_PUB_INK, labelpad=6)
+            ax.set_ylabel(ylabel, fontsize=12.0, fontweight='normal', color=_PUB_INK, labelpad=7)
             ax.set_xlim(-0.02 * xmax, xmax * 1.02)
             ax.set_ylim(*ylim)
             ax.set_yticks(yticks)
-            ax.tick_params(labelsize=9.0, colors='#6E6E73')
-            ax.set_title(_chr_label(chr_name), fontsize=11.5, fontweight='semibold', color='#1D1D1F', loc='left', pad=8)
+            ax.tick_params(labelsize=11.0, labelcolor=_PUB_INK)
+            ax.set_title(_chr_label(chr_name), fontsize=13.5, fontweight='bold', color=_PUB_INK, loc='left', pad=8)
 
         handles = _build_legend_handles(line_colors, has_annotation=has_annotation)
         fig.legend(
@@ -395,11 +424,11 @@ def plot_chromosomes(
             bbox_to_anchor=(0.5, 1.0 - 0.08 / max(total_h, 1.0)),
             ncol=len(handles),
             frameon=False,
-            fontsize=9.6,
+            fontsize=11.5,
             handlelength=1.9,
             columnspacing=1.4,
         )
-        top_frac = max(0.84, 1.0 - 0.62 / max(total_h, 1.0))
+        top_frac = max(0.84, 1.0 - 0.72 / max(total_h, 1.0))
         fig.tight_layout(rect=(0.0, 0.0, 1.0, top_frac), h_pad=white_space, w_pad=1.0)
 
         eff_dpi = _effective_dpi(fig, dpi, is_vector)
@@ -577,13 +606,14 @@ def plot_manhattan(
                     kept_pairs.append((tk, lb))
             kept_pairs.sort(key=lambda x: x[0])
             ax.set_xticks([pk for pk, _ in kept_pairs])
-            ax.set_xticklabels([lb for _, lb in kept_pairs], rotation=45, ha='right', fontsize=9.5)
+            ax.set_xticklabels([lb for _, lb in kept_pairs], rotation=45, ha='right', fontsize=11.0, color=_PUB_INK)
         else:
             ax.set_xticks(ticks)
-            ax.set_xticklabels(labels, fontsize=10.5)
-        ax.set_xlabel('Chromosome', fontsize=10.0, color='#6E6E73', labelpad=6)
-        ax.set_ylabel(ylabel, fontsize=10.0, color='#6E6E73', labelpad=8)
-        ax.set_title(title, fontsize=14.0, fontweight='semibold', color='#1D1D1F', loc='left', pad=14)
+            ax.set_xticklabels(labels, fontsize=11.5, color=_PUB_INK)
+        ax.tick_params(axis='y', labelsize=11.0, labelcolor=_PUB_INK)
+        ax.set_xlabel('Chromosome', fontsize=12.5, fontweight='normal', color=_PUB_INK, labelpad=7)
+        ax.set_ylabel(ylabel, fontsize=12.5, fontweight='normal', color=_PUB_INK, labelpad=8)
+        ax.set_title(title, fontsize=14.5, fontweight='bold', color=_PUB_INK, loc='left', pad=16)
 
         handles = _build_legend_handles(line_colors, has_annotation=has_annotation)
         ax.legend(
@@ -592,7 +622,7 @@ def plot_manhattan(
             bbox_to_anchor=(1.0, 1.02),
             ncol=len(handles),
             frameon=False,
-            fontsize=9.5,
+            fontsize=11.0,
             handlelength=1.8,
             columnspacing=1.2,
         )
@@ -623,8 +653,9 @@ def render_plots(
     chroms=None,
     min_contig_len=0,
     max_contigs=50,
-    dpi=150,
+    dpi=300,
     mutmap_plus=False,
+    only=None,
 ):
     """Generate per-chromosome MutMap/MutMap+ plots and genome-wide Manhattan plot."""
     line_cols = [c.strip() for c in line_colors] if isinstance(line_colors, (list, tuple)) else [
@@ -672,32 +703,50 @@ def render_plots(
         except Exception:
             pass
 
-    rc_style = {
-        'font.family': 'sans-serif',
-        'font.sans-serif': ['SF Pro Display', 'Segoe UI', 'Microsoft YaHei', 'Helvetica Neue', 'Arial', 'DejaVu Sans'],
-        'mathtext.default': 'regular',
-        'font.size': 10.5,
-        'axes.edgecolor': '#D1D1D6',
-        'axes.linewidth': 0.9,
-        'xtick.direction': 'out',
-        'ytick.direction': 'out',
-        'xtick.major.size': 3.5,
-        'ytick.major.size': 0,
-        'xtick.major.width': 0.8,
-        'ytick.major.width': 0,
-        'pdf.fonttype': 42,
-        'ps.fonttype': 42,
-        'svg.fonttype': 'none',
-    }
-    with warnings.catch_warnings(), plt.rc_context(rc_style):
+    with warnings.catch_warnings(), plt.rc_context(_PUB_RC_STYLE):
         warnings.simplefilter('ignore', UserWarning)
-        plot_chromosomes(
-            out_dir, out_format, win_grouped, snp_by_chr, empty_snp, grid_rc, xmax,
-            fig_width, fig_height, white_space, dpi, line_cols, d_color, has_annotation,
-            mutmap_plus=mutmap_plus,
+        if only in (None, 'chromosomes'):
+            plot_chromosomes(
+                out_dir, out_format, win_grouped, snp_by_chr, empty_snp, grid_rc, xmax,
+                fig_width, fig_height, white_space, dpi, line_cols, d_color, has_annotation,
+                mutmap_plus=mutmap_plus,
+            )
+        if only in (None, 'manhattan'):
+            plot_manhattan(
+                out_dir, out_format, win_grouped, snp_by_chr, empty_snp,
+                line_cols, d_color, fig_width, fig_height, dpi, has_annotation,
+                mutmap_plus=mutmap_plus, unplaced_snp=unplaced_snp, contig_lengths=contig_lengths,
+            )
+
+
+def export_single_plot(
+    out_dir,
+    kind,
+    vcf_path,
+    snp_index_df,
+    sliding_window_df,
+    line_colors,
+    dot_color,
+    out_format='png',
+    dpi=300,
+    mutmap_plus=False,
+    has_annotation=False,
+    include_indel=False,
+    chroms=None,
+    min_contig_len=0,
+    max_contigs=50,
+):
+    """按需重绘并只输出一张投稿级图（kind: 'manhattan' | 'chromosomes'），返回生成文件的完整路径。"""
+    if kind not in ('manhattan', 'chromosomes'):
+        raise ValueError('kind must be manhattan or chromosomes')
+    out_format = str(out_format).lower()
+    prefix = 'delta_snp_index' if mutmap_plus else 'snp_index'
+    name = '{}_manhattan.{}'.format(prefix, out_format) if kind == 'manhattan' else '{}.{}'.format(prefix, out_format)
+    with _PLOT_EXPORT_LOCK:
+        render_plots(
+            out_dir, vcf_path, snp_index_df, sliding_window_df, line_colors, dot_color,
+            out_format=out_format, include_indel=include_indel, has_annotation=has_annotation,
+            chroms=chroms, min_contig_len=min_contig_len, max_contigs=max_contigs,
+            dpi=dpi, mutmap_plus=mutmap_plus, only=kind,
         )
-        plot_manhattan(
-            out_dir, out_format, win_grouped, snp_by_chr, empty_snp,
-            line_cols, d_color, fig_width, fig_height, dpi, has_annotation,
-            mutmap_plus=mutmap_plus, unplaced_snp=unplaced_snp, contig_lengths=contig_lengths,
-        )
+    return os.path.join(out_dir, name)

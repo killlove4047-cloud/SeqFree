@@ -13,6 +13,7 @@
     view: "explorer",
     dockTab: "candidates",
     selectedChrom: null,
+    plotScope: "genome",
     metric: "delta",
     qtlTracks: { bulk1: true, bulk2: true, delta: true },
     windowKb: 1000,
@@ -72,8 +73,13 @@
     return `${Math.round(range[0]).toLocaleString("en-US")}–${Math.round(range[1]).toLocaleString("en-US")} bp (${spanKb} kb)`;
   }
 
+  function notifyReportScope(scope) {
+    if (window.parent !== window) window.parent.postMessage({type: "phenobsa-plot-scope", scope}, "*");
+  }
+
   function switchMainView(viewName) {
     state.view = viewName;
+    if (viewName !== "explorer") notifyReportScope("detail");
     document.querySelectorAll("#main-view-seg .seg-btn").forEach((b) => {
       b.classList.toggle("is-active", b.dataset.view === viewName);
     });
@@ -107,6 +113,69 @@
     if (dot) dot.hidden = !modified;
   }
 
+  function renderMiniDomainSvg(meta, posAa, hgvsP) {
+    const doms = Array.isArray(meta?.dom) ? meta.dom : [];
+    const maxDomEnd = doms.reduce((m, d) => Math.max(m, Number(d[4]) || 0), 0);
+    const len = Math.max(Number(meta?.len) || 0, maxDomEnd, posAa || 0);
+    if (len <= 0 || (!doms.length && !posAa)) return "";
+    const w = 240, h = 32, padL = 4, padR = 6, barW = w - padL - padR, barY = 14, barH = 8;
+    const xOf = (aa) => padL + Math.max(0, Math.min(1, aa / len)) * barW;
+    const pal = ["#0f766e", "#2563eb", "#7c3aed", "#d97706", "#059669", "#db2777"];
+    let rects = `<rect x="${padL}" y="${barY + 2}" width="${barW}" height="4" rx="2" fill="currentColor" opacity="0.18"/>`;
+    doms.slice(0, 8).forEach((d, idx) => {
+      const x1 = xOf(Math.max(1, d[3])), x2 = xOf(Math.min(len, d[4]));
+      const dw = Math.max(4, x2 - x1);
+      const isHit = posAa && posAa >= d[3] && posAa <= d[4];
+      const col = isHit ? "#dc2626" : pal[idx % pal.length];
+      rects += `<rect x="${x1.toFixed(1)}" y="${barY}" width="${dw.toFixed(1)}" height="${barH}" rx="2" fill="${col}" opacity="0.88"><title>${esc(`${d[2]} (${d[1] || d[0]}: ${d[3]}–${d[4]} aa)`)}</title></rect>`;
+    });
+    let pin = "";
+    if (posAa && posAa >= 1) {
+      const mx = xOf(Math.min(len, posAa));
+      pin = `<line x1="${mx.toFixed(1)}" y1="5" x2="${mx.toFixed(1)}" y2="${barY + barH + 2}" stroke="#dc2626" stroke-width="1.5"/>`
+          + `<circle cx="${mx.toFixed(1)}" cy="4.5" r="3" fill="#dc2626" stroke="#fff" stroke-width="1"><title>${esc(hgvsP || `aa ${posAa}`)}</title></circle>`;
+    }
+    return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" class="insp-domain-svg">${rects}${pin}<text x="${padL}" y="${h - 1}" font-size="8" fill="currentColor" opacity="0.55">1</text><text x="${padL + barW}" y="${h - 1}" text-anchor="end" font-size="8" fill="currentColor" opacity="0.55">${len} aa</text></svg>`;
+  }
+
+  function buildProteinInspectorHtml(geneId, hgvsP, impact) {
+    const gm = TableView.lookupGeneMeta(geneId, dataset);
+    if (!gm) return "";
+    const posAa = TableView.parseAaPos(hgvsP);
+    const isTrunc = String(impact || "").toUpperCase() === "HIGH" || /[*]|fs/i.test(hgvsP || "");
+    const doms = Array.isArray(gm.dom) ? gm.dom : [];
+    const svg = renderMiniDomainSvg(gm, posAa, hgvsP);
+    const domItems = doms.slice(0, 6).map((d) => {
+      const hit = posAa && ((posAa >= d[3] && posAa <= d[4]) || (isTrunc && posAa <= d[4]));
+      const did = d[1] || d[0] || "";
+      return `<span class="${hit ? "domain-hit-pill" : "domain-pill"}">${hit ? "⚡ " : ""}${esc(d[2])}${did ? ` (${esc(did)})` : ""} · ${d[3]}–${d[4]} aa</span>`;
+    }).join("");
+    const cleanId = String(geneId || "").replace(/^(?:gene|transcript):/i, "").replace(/(?:\.\d+|_T\d+)$/i, "");
+    const links = [];
+    if (gm.u) {
+      links.push(`<a class="ext-link-chip" href="https://www.uniprot.org/uniprotkb/${encodeURIComponent(gm.u)}" target="_blank" rel="noopener noreferrer">UniProt ↗</a>`);
+      links.push(`<a class="ext-link-chip" href="https://alphafold.ebi.ac.uk/entry/${encodeURIComponent(gm.u)}" target="_blank" rel="noopener noreferrer">AlphaFold 3D ↗</a>`);
+    } else if (cleanId) {
+      links.push(`<a class="ext-link-chip" href="https://www.uniprot.org/uniprotkb?query=${encodeURIComponent(cleanId)}" target="_blank" rel="noopener noreferrer">UniProt ↗</a>`);
+    }
+    const firstIpr = doms.find((d) => d[0])?.[0];
+    if (firstIpr) {
+      links.push(`<a class="ext-link-chip" href="https://www.ebi.ac.uk/interpro/entry/InterPro/${encodeURIComponent(firstIpr)}/" target="_blank" rel="noopener noreferrer">InterPro ↗</a>`);
+    }
+    if (gm.sp === "maize") links.push(`<a class="ext-link-chip" href="https://www.maizegdb.org/gene_center/gene/${encodeURIComponent(cleanId)}" target="_blank" rel="noopener noreferrer">MaizeGDB ↗</a>`);
+    else if (gm.sp === "arabidopsis") links.push(`<a class="ext-link-chip" href="https://www.arabidopsis.org/locus?name=${encodeURIComponent(cleanId)}" target="_blank" rel="noopener noreferrer">TAIR ↗</a>`);
+    else if (gm.sp === "rice" && /^LOC_OS/i.test(cleanId)) links.push(`<a class="ext-link-chip" href="https://www.ricedata.cn/gene/list/${encodeURIComponent(cleanId)}.htm" target="_blank" rel="noopener noreferrer">RiceData ↗</a>`);
+
+    return `<div class="insp-protein-card">
+      <div class="insp-protein-title">Protein Function &amp; Domains${gm.len ? ` <span class="mono">(${gm.len} aa)</span>` : ""}</div>
+      ${gm.desc ? `<div class="insp-protein-desc">${esc(gm.desc)}</div>` : ""}
+      ${gm.cloned ? `<div class="insp-cloned-note">★ <strong>${esc(gm.cloned.sym)}</strong> (${esc(gm.cloned.cat || "Cloned")})</div>` : ""}
+      ${svg}
+      ${domItems ? `<div class="cand-dom-pills" style="margin-top:4px">${domItems}</div>` : ""}
+      ${links.length ? `<div class="ext-link-row">${links.join("")}</div>` : ""}
+    </div>`;
+  }
+
   function updateInspector(v) {
     const el = $("variant-inspector");
     if (!el || !dataset) return;
@@ -138,6 +207,7 @@
       <div class="insp-row"><span>Depth</span><strong class="mono">${dpText}</strong></div>
       ${idxRow}
       <div class="insp-row"><span>p95 / p99</span><span class="mono">${v.p95.toFixed(4)} / ${v.p99.toFixed(4)}</span></div>
+      ${v.gene ? buildProteinInspectorHtml(v.gene, v.hgvsP, v.impact) : ""}
     `;
   }
 
@@ -161,6 +231,7 @@
       <div class="insp-row"><span>Coordinates</span><span class="mono">${esc(g.chrom)}:${Number(g.start).toLocaleString("en-US")}–${Number(g.end).toLocaleString("en-US")} (${esc(g.strand)})</span></div>
       <div class="insp-row"><span>Length</span><span class="mono">${((g.end - g.start + 1) / 1000).toFixed(2)} kb · ${(g.exons || []).length} exons/CDS</span></div>
       <div class="insp-row"><span>Variants Inside</span><strong>${overlap.length} (${highMod.length} HIGH/MOD)</strong></div>
+      ${buildProteinInspectorHtml(g.id || g.name, highMod[0]?.hgvsP || "", highMod[0]?.impact || "")}
     `;
     if (gvWrap && gvList) {
       if (overlap.length > 0) {
@@ -216,6 +287,11 @@
 
   function selectChromosome(chrom, zoomRange) {
     if (!dataset || !chrom) return;
+    if (state.selectedVariant && state.selectedVariant.chrom !== chrom) {
+      state.selectedVariant = null;
+      updateInspector(null);
+    }
+    state.plotScope = "chromosome";
     state.selectedChrom = chrom;
     state.zoomRange = zoomRange || null;
     state.selectedGene = null;
@@ -224,6 +300,18 @@
     renderChrPills();
     renderPlotsOnly();
     if (state.syncZoom) renderTablesOnly();
+  }
+
+  function showGenomeOverview() {
+    if (!dataset) return;
+    state.plotScope = "genome";
+    state.zoomRange = null;
+    state.selectedVariant = null;
+    state.selectedGene = null;
+    updateInspector(null);
+    updateGeneInspector(null);
+    renderPlotsOnly();
+    renderTablesOnly();
   }
 
   function renderTablesOnly() {
@@ -252,7 +340,7 @@
   }
 
   function renderGeneTrackOnly() {
-    if (!dataset || !analysis) return;
+    if (!dataset || !analysis || state.plotScope !== "chromosome") return;
     GeneTrack.drawGeneTrack($("gene-canvas"), $("gene-track-status"), dataset, analysis, state, renderGeneTrackOnly);
   }
 
@@ -266,6 +354,21 @@
 
   function renderPlotsOnly() {
     if (!dataset || !analysis) return;
+    const overview = state.plotScope === "genome";
+    $("genome-overview-panel").hidden = !overview;
+    $("chromosome-detail-panel").hidden = overview;
+    $("locus-zoom-controls").hidden = overview;
+    $("chr-select").value = overview ? "" : state.selectedChrom;
+    $("zoom-range-badge").hidden = overview;
+    notifyReportScope(overview ? "genome" : "detail");
+    if (overview) {
+      $("chr-explorer-title").textContent = dataset.tool === "mutmap" ? "Genome-wide SNP-index" : "Genome-wide ΔSNP-index";
+      $("zoom-range-badge").textContent = "All chromosomes";
+      // The overview has no selected chromosome band. Retain the underlying
+      // selected chromosome for exports, without mutating analytical state.
+      GenomeView.drawOverview($("overview-canvas"), dataset, analysis, { ...state, selectedChrom: null });
+      return;
+    }
     const len = dataset.chromLengths[state.selectedChrom] || 1;
     const tracks = GenomeView.getActiveTracks(dataset, state);
     const shortName = (t) => (t.key === "bulk1" ? "Bulk 1" : (t.key === "bulk2" ? "Bulk 2" : t.label));
@@ -275,7 +378,6 @@
     const chrDisp = /^chr/i.test(String(state.selectedChrom || "")) ? state.selectedChrom : `Chr ${state.selectedChrom}`;
     $("chr-explorer-title").textContent = `${chrDisp} · ${metricLabel}`;
     $("zoom-range-badge").textContent = fmtRange(state.zoomRange, len);
-    GenomeView.drawOverview($("overview-canvas"), dataset, analysis, state);
     GenomeView.drawChrExplorer($("chr-canvas"), $("chr-legend"), dataset, analysis, state);
     GeneTrack.drawGeneTrack($("gene-canvas"), $("gene-track-status"), dataset, analysis, state, renderGeneTrackOnly);
   }
@@ -315,7 +417,8 @@
     state.selectedChrom = (uiOverrides && uiOverrides.selectedChrom && ds.chroms.includes(uiOverrides.selectedChrom))
       ? uiOverrides.selectedChrom
       : availChroms[0];
-    state.zoomRange = (uiOverrides && uiOverrides.zoomRange) || null;
+    state.plotScope = uiOverrides && uiOverrides.plotScope === "chromosome" ? "chromosome" : "genome";
+    state.zoomRange = state.plotScope === "chromosome" && (uiOverrides && uiOverrides.zoomRange) || null;
     state.selectedVariant = null;
     state.selectedGene = null;
     state.page = 0;
@@ -335,7 +438,7 @@
     syncTrackButtons();
 
     const sel = $("chr-select");
-    sel.innerHTML = ds.chroms.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    sel.innerHTML = '<option value="">All chromosomes</option>' + ds.chroms.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
     sel.value = state.selectedChrom;
 
     const toolLabel = ds.tool === "qtlseq" ? "QTL-seq" : (ds.tool === "mutmap_plus" ? "MutMap+" : "MutMap");
@@ -370,14 +473,14 @@
     switchDockTab("candidates");
     recomputeAndRender();
 
-    if ((!uiOverrides || !uiOverrides.selectedChrom) && analysis && analysis.intervals.length > 0) {
+    if (state.plotScope === "chromosome" && (!uiOverrides || !uiOverrides.selectedChrom) && analysis && analysis.intervals.length > 0) {
       const topIv = analysis.intervals[0];
       selectChromosome(topIv.chrom, null);
     }
 
     if (!chrResizeObserver && typeof ResizeObserver === "function" && $("chr-canvas-wrap")) {
       chrResizeObserver = new ResizeObserver(() => {
-        if (dataset && analysis && state.view === "explorer") renderPlotsOnly();
+        if (dataset && analysis && state.view === "explorer" && state.plotScope === "chromosome") renderPlotsOnly();
       });
       chrResizeObserver.observe($("chr-canvas-wrap"));
     }
@@ -520,7 +623,8 @@
         const rect = ov.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const hit = ov._chrRegions.find((r) => x >= r.x0 && x <= r.x1);
-        if (hit && hit.chrom !== state.selectedChrom) {
+        if (hit && dataset.chroms.includes(hit.chrom)) {
+          if (tip) tip.hidden = true;
           selectChromosome(hit.chrom, null);
         }
       });
@@ -773,7 +877,7 @@
       btn.addEventListener("click", () => switchDockTab(btn.dataset.dock));
     });
 
-    $("chr-select")?.addEventListener("change", (e) => selectChromosome(e.target.value, null));
+    $("chr-select")?.addEventListener("change", (e) => e.target.value ? selectChromosome(e.target.value, null) : showGenomeOverview());
     document.querySelectorAll("#metric-ctrl-group .track-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.dataset.track;

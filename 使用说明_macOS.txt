@@ -1,0 +1,23 @@
+SeqFree v3.1.0 — macOS 使用说明 (Apple Silicon M1–M4 & Intel Mac)
+=======================================================================
+
+1. 首次启动（中文 / English）
+   - 中文界面：双击 `启动_SeqFree.command`
+   - 英文界面：双击 `Start_SeqFree_EN.command`
+   - 首次启动会自动检测本机 Python (3.10–3.13) 并创建本地虚拟环境 `.venv` 安装依赖，随后自动在默认浏览器中打开 SeqFree 工作台。
+
+2. 若 macOS 提示“无法验证开发者 / 来自身份不明的开发者”
+   - 方法 A：在 Finder 中 **右键点击** `启动_SeqFree.command` -> 选择「打开」-> 点击「仍要打开」（仅首次需要）。
+   - 方法 B：在终端进入本目录执行：
+     `xattr -dr com.apple.quarantine .`
+
+3. 功能支持说明（四大常规重测序工作流全支持）
+   - 开箱即用（零额外生信工具）：
+     1) 基因定位克隆 (MutMap / MutMap+ / 单混池 VCF) + 多算法交叉验证 (G' / ED⁴) + 5 物种克隆表型库 + 引物设计；
+     2) 转基因与 T-DNA 检测（独立外源片段比对 + 内置 46 元件库 + 插入位点定位，支持 BAM/SAM 或安装上游工具后直接跑双端 FASTQ）；
+     3) 品种或材料差异对比 (VCF)；
+     4) 双组装基因组直比（纯 NumPy 原生共线性引擎）与 SCI 300 DPI / PDF / SVG 出版图包导出。
+   - Mac 本机一键运行 FASTQ / BAM / minimap2：双击 `安装上游生信工具_macOS.command` 安装 `bwa` / `minibwa` / `minimap2` / `samtools` / `bcftools` / `fastp` 等工具后，即可完整运行全流程 FASTQ 比对、转基因双端检测与双基因组 `minimap2` 直比。
+
+4. 开发单位与反馈
+   - 四川农业大学水稻研究所 · 孙昌辉 · sunhui0307@163.com

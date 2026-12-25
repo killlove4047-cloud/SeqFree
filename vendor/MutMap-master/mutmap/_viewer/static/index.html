@@ -172,28 +172,13 @@
   <!-- Active Workbench -->
   <main class="workspace-root" id="workspace" hidden>
     <div id="view-explorer" class="workbench-shell">
-      <!-- Top Genome Minimap -->
-      <section class="minimap-strip" aria-label="Genome Minimap">
-        <div class="minimap-header">
-          <div class="minimap-left">
-            <span class="minimap-title">Genome Minimap</span>
-            <div class="chr-pills" id="chr-pills"></div>
-          </div>
-          <span class="mobile-scroll-hint">← Swipe horizontally →</span>
-          <span class="small-note muted mono" id="overview-summary-badge"></span>
-        </div>
-        <div class="minimap-scroll">
-          <canvas id="overview-canvas" class="overview-canvas"></canvas>
-        </div>
-      </section>
-
       <!-- Main Split: Plot+Gene (Left) | Candidates/Inspector/Tune Dock (Right) -->
       <div class="split-body">
         <section class="plot-pane" aria-label="Chromosome and Gene Track">
           <div class="locus-toolbar">
             <div class="pane-controls">
               <strong id="chr-explorer-title" style="font-size:12.5px">Chromosome</strong>
-              <select id="chr-select" class="select-compact" aria-label="Chromosome selector"></select>
+              <select id="chr-select" class="select-compact" aria-label="Genome or chromosome selector"></select>
               <div id="metric-ctrl-group" class="track-toggle-group" hidden aria-label="QTL-seq tracks">
                 <button type="button" class="track-pill is-active" data-track="bulk1" aria-pressed="true" title="Toggle Bulk 1 SNP-index track"><span class="track-dot" style="background:#56B4E9"></span>Bulk 1</button>
                 <button type="button" class="track-pill is-active" data-track="bulk2" aria-pressed="true" title="Toggle Bulk 2 SNP-index track"><span class="track-dot" style="background:#E69F00"></span>Bulk 2</button>
@@ -202,7 +187,7 @@
               <span class="mono-badge" id="zoom-range-badge">Full chromosome</span>
             </div>
             <div class="pane-controls">
-              <div class="zoom-group">
+              <div class="zoom-group" id="locus-zoom-controls" hidden>
                 <button type="button" class="btn btn-subtle btn-xs" id="btn-pan-left" title="Pan left">◀</button>
                 <button type="button" class="btn btn-subtle btn-xs" id="btn-pan-right" title="Pan right">▶</button>
                 <button type="button" class="btn btn-subtle btn-xs" id="btn-zoom-in" title="Zoom in">Zoom +</button>
@@ -212,7 +197,12 @@
             </div>
           </div>
 
-          <div class="locus-scroll-frame">
+          <div id="genome-overview-panel" class="single-overview-panel">
+            <div class="overview-caption"><span>Click a chromosome to zoom into its loci.</span><span class="small-note muted mono" id="overview-summary-badge"></span></div>
+            <div class="minimap-scroll"><canvas id="overview-canvas" class="overview-canvas" aria-label="Genome-wide SNP-index"></canvas></div>
+            <div class="overview-caption muted">Select a chromosome or candidate to inspect its variants and GFF3 gene track.</div>
+          </div>
+          <div class="locus-scroll-frame" id="chromosome-detail-panel" hidden>
             <div class="locus-scroll-inner">
               <div class="chr-canvas-wrap" id="chr-canvas-wrap">
                 <canvas id="chr-canvas" class="chr-canvas"></canvas>

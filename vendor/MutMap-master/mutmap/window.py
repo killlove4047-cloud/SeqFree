@@ -1,3 +1,4 @@
+# Modified for PhenoBSA 1.3.8 on 2026-12-14 to reuse filtered VCF records and site metadata.
 """Vectorized sliding-window smoothing, candidate interval detection, and exports."""
 
 import gzip
@@ -160,14 +161,12 @@ def detect_candidate_regions(
                 )
             else:
                 n_in_win = 0
-            # Positive-only peak calling for both MutMap and MutMap+ (mut_bulk > wt_bulk).
-            metric_val = val
+            # For two bulks the null threshold is for |delta|. Preserve signed output.
+            metric_val = abs(val) if mutmap_plus else val
             passes_sig = (n_in_win >= eff_min_vars) and (metric_val > abs(p95) + 1e-12)
             if passes_sig:
                 is_p99 = metric_val > abs(p99) + 1e-12
-                if cur is None and regions and regions[-1]['CHROM'] == chr_name and w_start <= regions[-1]['END']:
-                    cur = regions.pop()
-                if cur is None or w_start > cur['END']:
+                if cur is None or w_start > cur['END'] or (mutmap_plus and val * cur['PEAK_SNPINDEX'] < 0):
                     if cur is not None:
                         regions.append(cur)
                     cur = {
@@ -204,8 +203,9 @@ def detect_candidate_regions(
                 continue
             if chr_snps is not None and not chr_snps.empty:
                 sub = chr_snps[(chr_snps['POSI'] >= reg['START']) & (chr_snps['POSI'] <= reg['END'])]
-                reg['N_P95_SNPS'] = int((sub['SNPindex'] > sub['p95'].abs() + 1e-12).sum())
-                reg['N_P99_SNPS'] = int((sub['SNPindex'] > sub['p99'].abs() + 1e-12).sum())
+                metric = sub['SNPindex'] * (-1 if mutmap_plus and reg['PEAK_SNPINDEX'] < 0 else 1)
+                reg['N_P95_SNPS'] = int((metric > sub['p95'].abs() + 1e-12).sum())
+                reg['N_P99_SNPS'] = int((metric > sub['p99'].abs() + 1e-12).sum())
             else:
                 reg['N_P95_SNPS'] = 0
                 reg['N_P99_SNPS'] = 0
@@ -230,14 +230,37 @@ def detect_candidate_regions(
     return clean_regions
 
 
+def _annotation_tuple(ref, alt, cultivar_gt, info):
+    gene = ''
+    effect = ''
+    impact = ''
+    hgvs_c = ''
+    hgvs_p = ''
+    m = ANN_RE.search(info)
+    if m and m.group(1):
+        best_rank = 99
+        for entry in m.group(1).split(','):
+            parts = entry.split('|')
+            imp = parts[2] if len(parts) > 2 and parts[2] else 'MODIFIER'
+            rank = IMPACT_ORDER.get(imp, 99)
+            if rank < best_rank:
+                best_rank = rank
+                effect = parts[1] if len(parts) > 1 else ''
+                impact = imp
+                gene = (parts[3] if len(parts) > 3 and parts[3] else (parts[4] if len(parts) > 4 else ''))
+                hgvs_c = parts[9] if len(parts) > 9 else ''
+                hgvs_p = parts[10] if len(parts) > 10 else ''
+    return (ref, alt, cultivar_gt, gene, effect, impact, hgvs_c, hgvs_p)
+
+
 def _extract_vcf_annotations(vcf_path, target_keys):
     """Read REF, ALT, CULTIVAR_GT, GENE, EFFECT, IMPACT, HGVS_C, HGVS_P from VCF for (chrom, pos, variant)."""
     if not vcf_path or not os.path.isfile(vcf_path) or not target_keys:
         return {}
     opener = gzip.open if (vcf_path.endswith('.gz') or vcf_path.endswith('.bgz')) else open
     meta = {}
-    remaining = set(target_keys)
-    with opener(vcf_path, 'rt') as fh:
+    ambiguous = set()
+    with opener(vcf_path, 'rt', encoding='utf-8', errors='replace') as fh:
         for line in fh:
             if line.startswith('#'):
                 continue
@@ -248,7 +271,11 @@ def _extract_vcf_annotations(vcf_path, target_keys):
             alt = cols[4].split(',')[0]
             var_type = 'snp' if (len(ref) == 1 and len(alt) == 1) else 'indel'
             key = (cols[0], int(cols[1]), var_type)
-            if key not in remaining:
+            if key not in target_keys or key in ambiguous:
+                continue
+            if key in meta or "," in cols[4]:
+                ambiguous.add(key)
+                meta.pop(key, None)
                 continue
             cultivar_gt = ''
             if len(cols) >= 10:
@@ -258,35 +285,16 @@ def _extract_vcf_annotations(vcf_path, target_keys):
                     s1_parts = cols[9].split(':')
                     if len(s1_parts) > gt_idx:
                         cultivar_gt = s1_parts[gt_idx].replace('|', '/')
-            gene = ''
-            effect = ''
-            impact = ''
-            hgvs_c = ''
-            hgvs_p = ''
-            m = ANN_RE.search(cols[7])
-            if m and m.group(1):
-                best_rank = 99
-                for entry in m.group(1).split(','):
-                    parts = entry.split('|')
-                    imp = parts[2] if len(parts) > 2 and parts[2] else 'MODIFIER'
-                    rank = IMPACT_ORDER.get(imp, 99)
-                    if rank < best_rank:
-                        best_rank = rank
-                        effect = parts[1] if len(parts) > 1 else ''
-                        impact = imp
-                        gene = (parts[3] if len(parts) > 3 and parts[3] else (parts[4] if len(parts) > 4 else ''))
-                        hgvs_c = parts[9] if len(parts) > 9 else ''
-                        hgvs_p = parts[10] if len(parts) > 10 else ''
-            meta[key] = (ref, alt, cultivar_gt, gene, effect, impact, hgvs_c, hgvs_p)
-            remaining.discard(key)
-            if not remaining:
-                break
+            meta[key] = _annotation_tuple(ref, alt, cultivar_gt, cols[7])
+    if ambiguous:
+        print(f"[Candidate annotation] {len(ambiguous):,} ambiguous coordinates: allele annotation omitted (legacy fallback).", flush=True)
     return meta
 
 
-def write_candidate_variants(out_dir, snp_df, vcf_path, has_annotation=False, mutmap_plus=False):
+def write_candidate_variants(out_dir, snp_df, vcf_path, has_annotation=False, mutmap_plus=False, kept_sites=None):
     """Write prioritized p95-exceeding candidate variants enriched with alleles & annotations."""
-    sig_df = snp_df[snp_df['SNPindex'] > (snp_df['p95'].abs() + 1e-12)].copy()
+    metric = snp_df['SNPindex'].abs() if mutmap_plus else snp_df['SNPindex']
+    sig_df = snp_df[metric > (snp_df['p95'].abs() + 1e-12)].copy()
     cols = [
         'CHROM', 'POSI', 'REF', 'ALT',
     ] + ([] if mutmap_plus else ['CULTIVAR_GT']) + [
@@ -298,22 +306,24 @@ def write_candidate_variants(out_dir, snp_df, vcf_path, has_annotation=False, mu
         pd.DataFrame(columns=cols).to_csv(out_path, sep='\t', index=False)
         return []
 
-    target_keys = {(str(r['CHROM']), int(r['POSI']), str(r['variant'])) for _, r in sig_df.iterrows()}
-    vcf_meta = _extract_vcf_annotations(vcf_path, target_keys)
+    # Stable row ordinals disambiguate multiple retained alleles at the same coordinate.
+    if kept_sites is not None:
+        sig_df['ordinal'] = snp_df.groupby('CHROM', sort=False).cumcount().loc[sig_df.index]
+    else:
+        target_keys = set(zip(sig_df['CHROM'].astype(str), sig_df['POSI'].astype(int), sig_df['variant']))
+        vcf_meta = _extract_vcf_annotations(vcf_path, target_keys)
 
     rows = []
-    for _, row in sig_df.iterrows():
-        chrom = str(row['CHROM'])
-        pos = int(row['POSI'])
-        vtype = str(row['variant'])
-        ref, alt, cultivar_gt, gene, effect, vcf_imp, hgvs_c, hgvs_p = vcf_meta.get(
-            (chrom, pos, vtype), ('', '', '', '', '', '', '', '')
-        )
-        imp = str(row['impact']) if ('impact' in sig_df.columns and pd.notna(row['impact'])) else (vcf_imp or '')
-        idx_val = float(row['SNPindex'])
-        p95 = float(row['p95'])
-        p99 = float(row['p99'])
-        sig = 'p99' if idx_val > (abs(p99) + 1e-12) else 'p95'
+    for row in sig_df.itertuples(index=False):
+        chrom, pos, vtype = str(row.CHROM), int(row.POSI), str(row.variant)
+        if kept_sites is not None:
+            meta = _annotation_tuple(*kept_sites.row(chrom, int(row.ordinal), pos, vtype))
+        else:
+            meta = vcf_meta.get((chrom, pos, vtype), ('', '', '', '', '', '', '', ''))
+        ref, alt, cultivar_gt, gene, effect, vcf_imp, hgvs_c, hgvs_p = meta
+        imp = str(row.impact) if hasattr(row, 'impact') and pd.notna(row.impact) else (vcf_imp or '')
+        idx_val, p95, p99 = float(row.SNPindex), float(row.p95), float(row.p99)
+        sig = 'p99' if (abs(idx_val) if mutmap_plus else idx_val) > (abs(p99) + 1e-12) else 'p95'
         row_dict = {
             'CHROM': chrom,
             'POSI': pos,
@@ -325,7 +335,7 @@ def write_candidate_variants(out_dir, snp_df, vcf_path, has_annotation=False, mu
             'GENE': gene,
             'HGVS_C': hgvs_c,
             'HGVS_P': hgvs_p,
-            'DEPTH': int(row['depth']),
+            'DEPTH': int(row.depth),
             'SNPINDEX': idx_val,
             'P95': p95,
             'P99': p99,
@@ -339,7 +349,7 @@ def write_candidate_variants(out_dir, snp_df, vcf_path, has_annotation=False, mu
         key=lambda r: (
             0 if r['SIGNIFICANCE'] == 'p99' else 1,
             IMPACT_ORDER.get(r['IMPACT'], 99),
-            -r['SNPINDEX'],
+            -(abs(r['SNPINDEX']) if mutmap_plus else r['SNPINDEX']),
         )
     )
     pd.DataFrame(rows, columns=cols).to_csv(out_path, sep='\t', index=False)

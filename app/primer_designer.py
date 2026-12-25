@@ -16,9 +16,14 @@ import io
 import math
 import os
 import re
+import threading
+from collections import OrderedDict
 from typing import Any, Optional
 
 _COMP = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+_GZ_CHROM_CACHE_LOCK = threading.Lock()
+_GZ_CHROM_CACHE: OrderedDict[tuple[str, int, int, str], str] = OrderedDict()
+_GZ_CHROM_CACHE_MAX = 2
 
 # SantaLucia (1998) PNAS 95:1460-1465 Unified Nearest-Neighbor parameters: (dH kcal/mol, dS cal/(mol·K))
 _NN_PARAMS: dict[str, tuple[float, float]] = {
@@ -73,7 +78,7 @@ RESTRICTION_ENZYMES: dict[str, tuple[str, int]] = {
 }
 
 # 简单内存缓存：fasta_path -> {chrom: (length, offset, line_bases, line_width)}
-_FAI_CACHE: dict[str, dict[str, tuple[int, int, int, int]]] = {}
+_FAI_CACHE: dict[tuple, dict[str, tuple[int, int, int, int]]] = {}
 # 特异性 15-mer 扫描缓存：(abs_path, mtime, kmers_tuple) -> {kmer: count}
 _SPEC_CACHE: dict[tuple[str, float, tuple[str, ...]], dict[str, int]] = {}
 
@@ -90,8 +95,14 @@ def gc_percent(seq: str) -> float:
     return 100.0 * gc / len(s)
 
 
-def calc_tm_nn(seq: str, na_mM: float = 50.0, primer_nM: float = 250.0) -> float:
-    """SantaLucia (1998) Nearest-Neighbor Tm（°C），含单价阳离子浓度修正。"""
+def calc_tm_nn(
+    seq: str,
+    na_mM: float = 50.0,
+    primer_nM: float = 50.0,
+    mg_mM: float = 1.5,
+    dntp_mM: float = 0.6,
+) -> float:
+    """SantaLucia (1998) Nearest-Neighbor Tm（°C），含单价阳离子与 Owczarzy (2008) Mg2+ 修正（对齐 Primer3 默认口径）。"""
     s = seq.upper()
     n = len(s)
     if n < 2:
@@ -118,13 +129,40 @@ def calc_tm_nn(seq: str, na_mM: float = 50.0, primer_nM: float = 250.0) -> float
         dh += h_i
         ds += s_i
 
-    # 单价盐离子熵修正（SantaLucia 1998）
-    na_M = max(na_mM, 1.0) / 1000.0
-    ds_salt = ds + 0.368 * (n - 1) * math.log(na_M)
-
     r_const = 1.9872  # cal/(mol·K)
     ct_M = max(primer_nM, 1.0) * 1e-9
-    tm_k = (dh * 1000.0) / (ds_salt + r_const * math.log(ct_M / 4.0))
+    mon_M = max(na_mM, 1.0) / 1000.0
+    free_mg_M = max(0.0, mg_mM - dntp_mM) / 1000.0
+
+    # Owczarzy et al. (2008) Biochemistry 47:5336-5353 Mg2+ / monovalent 混合盐修正
+    if free_mg_M > 1e-6:
+        f_gc = sum(1 for c in s if c in ("G", "C")) / n
+        ratio = math.sqrt(free_mg_M) / mon_M
+        if ratio < 0.22:
+            ds_salt = ds + 0.368 * (n - 1) * math.log(mon_M)
+            tm_k = (dh * 1000.0) / (ds_salt + r_const * math.log(ct_M / 4.0))
+        else:
+            tm_1m = (dh * 1000.0) / (ds + r_const * math.log(ct_M / 4.0))
+            a, b, c, d = 3.92e-5, -9.11e-6, 6.26e-5, 1.42e-5
+            e, f, g = -4.82e-4, 5.25e-4, 8.31e-5
+            if ratio < 6.0:
+                # Owczarzy et al. (2008) Biochemistry 47:5336-5353 Eq. 22 精确三项系数
+                ln_mon = math.log(mon_M)
+                a *= 0.843 - 0.352 * math.sqrt(mon_M) * ln_mon
+                d *= 1.279 - 4.03e-3 * ln_mon - 8.03e-3 * (ln_mon ** 2)
+                g *= 0.486 - 0.258 * ln_mon + 5.25e-3 * (ln_mon ** 3)
+            ln_mg = math.log(free_mg_M)
+            inv_tm = (
+                1.0 / tm_1m
+                + a
+                + b * ln_mg
+                + f_gc * (c + d * ln_mg)
+                + (1.0 / (2.0 * (n - 1))) * (e + f * ln_mg + g * ln_mg * ln_mg)
+            )
+            tm_k = 1.0 / inv_tm
+    else:
+        ds_salt = ds + 0.368 * (n - 1) * math.log(mon_M)
+        tm_k = (dh * 1000.0) / (ds_salt + r_const * math.log(ct_M / 4.0))
     return round(tm_k - 273.15, 2)
 
 
@@ -170,18 +208,22 @@ def _has_hairpin_risk(seq: str, min_stem: int = 5, min_loop: int = 3) -> bool:
 
 def _get_fasta_index(fasta_path: str) -> dict[str, tuple[int, int, int, int]]:
     abs_p = os.path.abspath(fasta_path)
-    if abs_p in _FAI_CACHE:
-        return _FAI_CACHE[abs_p]
-
+    st = os.stat(abs_p)
     fai_path = abs_p + ".fai"
+    fs = os.stat(fai_path) if os.path.isfile(fai_path) else None
+    cache_key = (abs_p, st.st_size, st.st_mtime_ns, fs.st_size if fs else None, fs.st_mtime_ns if fs else None)
+    if cache_key in _FAI_CACHE:
+        return _FAI_CACHE[cache_key]
+    if len(_FAI_CACHE) >= 16:
+        _FAI_CACHE.clear()
     index: dict[str, tuple[int, int, int, int]] = {}
-    if os.path.isfile(fai_path) and os.path.getsize(fai_path) > 0:
+    if fs and fs.st_size > 0 and fs.st_mtime_ns >= st.st_mtime_ns:
         with open(fai_path, "r", encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 cols = line.rstrip("\r\n").split("\t")
                 if len(cols) >= 5:
                     index[cols[0]] = (int(cols[1]), int(cols[2]), int(cols[3]), int(cols[4]))
-        _FAI_CACHE[abs_p] = index
+        _FAI_CACHE[cache_key] = index
         return index
 
     cur_name = None
@@ -211,7 +253,7 @@ def _get_fasta_index(fasta_path: str) -> dict[str, tuple[int, int, int, int]]:
         if cur_name is not None:
             index[cur_name] = (cur_len, cur_offset, line_bases, line_width)
 
-    _FAI_CACHE[abs_p] = index
+    _FAI_CACHE[cache_key] = index
     return index
 
 
@@ -224,22 +266,34 @@ def extract_fasta_region(fasta_path: str, chrom: str, start_1: int, end_1: int) 
         raise FileNotFoundError(f"找不到参考基因组 FASTA 文件：{fasta_path}")
 
     if fasta_path.lower().endswith((".gz", ".bgz")):
-        # 压缩 FASTA 流式扫描目标染色体
-        seq_chunks = []
-        in_target = False
-        with gzip.open(fasta_path, "rt", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if line.startswith(">"):
-                    if in_target:
-                        break
-                    cname = line[1:].strip().split()[0]
-                    if cname == chrom:
-                        in_target = True
-                elif in_target:
-                    seq_chunks.append(line.strip().upper())
-        if not in_target:
-            raise ValueError(f"参考基因组中未找到染色体/Contig：{chrom}")
-        full_seq = "".join(seq_chunks)
+        # 压缩 FASTA 流式扫描目标染色体并缓存最近 2 条染色体序列，避免同染色体多引物位点重复全盘解压
+        st = os.stat(fasta_path)
+        cache_key = (os.path.abspath(fasta_path), st.st_mtime_ns, st.st_size, chrom)
+        with _GZ_CHROM_CACHE_LOCK:
+            full_seq = _GZ_CHROM_CACHE.get(cache_key)
+            if full_seq is not None:
+                _GZ_CHROM_CACHE.move_to_end(cache_key)
+        if full_seq is None:
+            seq_chunks = []
+            in_target = False
+            with gzip.open(fasta_path, "rt", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith(">"):
+                        if in_target:
+                            break
+                        cname = line[1:].strip().split()[0]
+                        if cname == chrom:
+                            in_target = True
+                    elif in_target:
+                        seq_chunks.append(line.strip().upper())
+            if not in_target:
+                raise ValueError(f"参考基因组中未找到染色体/Contig：{chrom}")
+            full_seq = "".join(seq_chunks)
+            with _GZ_CHROM_CACHE_LOCK:
+                _GZ_CHROM_CACHE[cache_key] = full_seq
+                _GZ_CHROM_CACHE.move_to_end(cache_key)
+                while len(_GZ_CHROM_CACHE) > _GZ_CHROM_CACHE_MAX:
+                    _GZ_CHROM_CACHE.popitem(last=False)
         clen = len(full_seq)
         s = max(1, int(start_1))
         e = min(clen, int(end_1))
@@ -441,19 +495,72 @@ def _design_kasp_set(
     设计 KASP 竞争性等位基因特异性分型引物套装（FAM-Allele1 + HEX-Allele2 + Common Reverse）。
     适用于 SNP 及短 INDEL（<= 6 bp）。
     """
-    if len(ref_allele) > 6 or len(alt_allele) > 6 or len(upstream_seq) < 25 or len(downstream_seq) < 65:
+    if len(ref_allele) > 12 or len(alt_allele) > 12 or len(upstream_seq) < 25 or len(downstream_seq) < 65:
         return None
 
-    def _pick_allele_primer(allele: str) -> dict[str, Any]:
+    # 裁剪 VCF 锚定公共前缀与公共后缀，避免 INDEL 等位引物 3' 端落回相同锚定碱基而失去分型能力
+    r_trim, a_trim = ref_allele, alt_allele
+    up_ext, dn_ext = upstream_seq, downstream_seq
+    while len(r_trim) > 0 and len(a_trim) > 0 and r_trim[0] == a_trim[0]:
+        up_ext = up_ext + r_trim[0]
+        r_trim = r_trim[1:]
+        a_trim = a_trim[1:]
+    suffix_len = 0
+    while len(r_trim) > 0 and len(a_trim) > 0 and r_trim[-1] == a_trim[-1]:
+        dn_ext = r_trim[-1] + dn_ext
+        r_trim = r_trim[:-1]
+        a_trim = a_trim[:-1]
+        suffix_len += 1
+
+    # 若为纯插入/缺失（某侧为空），缺失/插入侧以首差异碱基作 3' 末端，空侧以紧邻下游第 1 个碱基作 3' 末端
+    ref_extra_bp = 0
+    alt_extra_bp = 0
+    if not r_trim and not a_trim:
+        return None
+    if not a_trim:
+        if not dn_ext:
+            return None
+        r_eff = r_trim[0]
+        a_eff = dn_ext[0]
+        dn_kasp = dn_ext[1:]
+        dn_offset_shift = 1
+        ref_extra_bp = len(r_trim)
+    elif not r_trim:
+        if not dn_ext:
+            return None
+        r_eff = dn_ext[0]
+        a_eff = a_trim[0]
+        dn_kasp = dn_ext[1:]
+        dn_offset_shift = 1
+        alt_extra_bp = len(a_trim)
+    else:
+        r_eff, a_eff = r_trim, a_trim
+        dn_kasp = dn_ext
+        dn_offset_shift = 0
+
+    if not r_eff or not a_eff or r_eff[-1] == a_eff[-1] or len(r_eff) > 6 or len(a_eff) > 6 or len(dn_kasp) < 60:
+        return None
+
+    def _pick_allele_primer(allele: str) -> Optional[dict[str, Any]]:
         best = None
+        fallback = None
         for body_len in range(18, 28):
             up_need = body_len - len(allele)
-            if up_need < 12 or up_need > len(upstream_seq):
+            if up_need < 12 or up_need > len(up_ext):
                 continue
-            core = upstream_seq[-up_need:] + allele
+            core = up_ext[-up_need:] + allele
+            if any(ch not in "ACGT" for ch in core):
+                continue
             tm = calc_tm_nn(core)
             gc = gc_percent(core)
+            homo = _max_homopolymer(core)
+            self3 = _max_3prime_complement(core, core, window=8)
+            hairpin = _has_hairpin_risk(core)
             pen = abs(tm - opt_tm) * 2.5 + abs(gc - 50.0) * 0.1 + abs(len(core) - 21) * 0.25
+            if homo >= 5:
+                pen += 8.0
+            if self3 >= 5 or hairpin:
+                pen += 6.0
             cand = {
                 "core_seq": core,
                 "length": len(core),
@@ -461,13 +568,17 @@ def _design_kasp_set(
                 "gc": round(gc, 1),
                 "penalty": round(pen, 2),
             }
-            if best is None or cand["penalty"] < best["penalty"]:
-                best = cand
-        assert best is not None
-        return best
+            if fallback is None or cand["penalty"] < fallback["penalty"]:
+                fallback = cand
+            if (min_tm - 3.0) <= tm <= (max_tm + 3.0) and homo < 5 and self3 < 5 and not hairpin:
+                if best is None or cand["penalty"] < best["penalty"]:
+                    best = cand
+        return best or fallback
 
-    a1 = _pick_allele_primer(ref_allele)
-    a2 = _pick_allele_primer(alt_allele)
+    a1 = _pick_allele_primer(r_eff)
+    a2 = _pick_allele_primer(a_eff)
+    if a1 is None or a2 is None:
+        return None
     a1["full_seq_with_tail"] = KASP_FAM_TAIL + a1["core_seq"]
     a1["tail_name"] = "FAM"
     a1["allele"] = ref_allele
@@ -478,25 +589,25 @@ def _design_kasp_set(
     target_tm = 0.5 * (a1["tm"] + a2["tm"])
     # 在下游 35–130 bp 内搜索最佳 Common Reverse 引物（保证总扩增产物 60–155 bp）
     best_rev = None
-    max_off = min(len(downstream_seq) - 18, 130)
+    max_off = min(len(dn_kasp) - 18, 130)
     for off in range(32, max(32, max_off + 1)):
         for plen in (20, 19, 21, 18, 22, 23, 24):
-            if off + plen > len(downstream_seq):
+            if off + plen > len(dn_kasp):
                 continue
-            rseq = revcomp(downstream_seq[off : off + plen])
+            rseq = revcomp(dn_kasp[off : off + plen])
             scored = _score_single_primer(rseq, 20, target_tm, min_tm - 1.5, max_tm + 1.5, 35.0, 65.0)
             if not scored:
                 continue
-            prod_ref = a1["length"] + off + plen
+            prod_ref = a1["length"] + ref_extra_bp + off + plen
             if not (58 <= prod_ref <= 165):
                 continue
             pen = scored["penalty"] + abs(scored["tm"] - target_tm) * 2.0 + abs(prod_ref - 95) * 0.03
             if best_rev is None or pen < best_rev["total_pen"]:
                 scored["total_pen"] = pen
-                scored["genomic_start"] = region_start_1 + var_rel_end + off
-                scored["genomic_end"] = region_start_1 + var_rel_end + off + plen - 1
+                scored["genomic_start"] = region_start_1 + var_rel_end - suffix_len + dn_offset_shift + off
+                scored["genomic_end"] = region_start_1 + var_rel_end - suffix_len + dn_offset_shift + off + plen - 1
                 scored["product_size_ref"] = int(prod_ref)
-                scored["product_size_alt"] = int(a2["length"] + off + plen)
+                scored["product_size_alt"] = int(a2["length"] + alt_extra_bp + off + plen)
                 best_rev = scored
 
     if best_rev is None:
@@ -512,6 +623,25 @@ def _design_kasp_set(
     }
 
 
+def _simulate_digest(amplicon_seq: str, pattern: str, cut_off: int) -> list[int]:
+    """在整条扩增子上模拟限制性内切酶全部切点，返回降序排列的酶切条带长度（bp）。"""
+    n = len(amplicon_seq)
+    if n <= 0:
+        return []
+    rx = re.compile(f"(?=({pattern}))")
+    cuts: list[int] = []
+    for m in rx.finditer(amplicon_seq):
+        cpos = m.start() + cut_off
+        if 0 < cpos < n:
+            cuts.append(cpos)
+    cuts = sorted(set(cuts))
+    if not cuts:
+        return [n]
+    bounds = [0] + cuts + [n]
+    frags = [bounds[i + 1] - bounds[i] for i in range(len(bounds) - 1) if bounds[i + 1] > bounds[i]]
+    return sorted(frags, reverse=True)
+
+
 def _scan_caps_enzymes(
     upstream_seq: str,
     downstream_seq: str,
@@ -519,7 +649,7 @@ def _scan_caps_enzymes(
     alt_allele: str,
     top_sanger_pair: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
-    """扫描突变位点附近是否天然产生或破坏常见限制性内切酶识别位点（CAPS 标记）。"""
+    """扫描突变位点附近是否天然产生或破坏常见限制性内切酶识别位点（CAPS 标记），并对全长扩增子做真实酶切模拟。"""
     pad = 12
     u_win = upstream_seq[-pad:]
     d_win = downstream_seq[:pad]
@@ -529,6 +659,17 @@ def _scan_caps_enzymes(
     var_l = len(u_win)
     ref_r = var_l + len(ref_allele)
     alt_r = var_l + len(alt_allele)
+
+    ref_amp = alt_amp = ""
+    if top_sanger_pair:
+        prod = int(top_sanger_pair["product_size"])
+        var_off = int(top_sanger_pair["var_offset_in_product"])
+        amp_u = upstream_seq[-var_off:] if var_off > 0 else ""
+        dn_need = max(0, prod - len(amp_u) - len(ref_allele))
+        amp_d = downstream_seq[:dn_need]
+        if len(amp_u) + len(ref_allele) + len(amp_d) == prod:
+            ref_amp = amp_u + ref_allele + amp_d
+            alt_amp = amp_u + alt_allele + amp_d
 
     hits: list[dict[str, Any]] = []
     for ename, (pattern, cut_off) in RESTRICTION_ENZYMES.items():
@@ -547,16 +688,30 @@ def _scan_caps_enzymes(
             "change_type": "LOSS" if ref_matches else "GAIN",
             "change_label": change,
         }
-        if top_sanger_pair:
+        extra_cuts = 0
+        if ref_amp and alt_amp:
+            ref_frags = _simulate_digest(ref_amp, pattern, cut_off)
+            alt_frags = _simulate_digest(alt_amp, pattern, cut_off)
+            cut_frags = ref_frags if ref_matches else alt_frags
+            uncut_frags = alt_frags if ref_matches else ref_frags
+            extra_cuts = max(0, len(uncut_frags) - 1)
+            entry["sanger_product_bp"] = len(ref_amp)
+            entry["digested_fragments_bp"] = cut_frags
+            entry["ref_fragments_bp"] = ref_frags
+            entry["alt_fragments_bp"] = alt_frags
+            entry["extra_cut_sites"] = extra_cuts
+            if extra_cuts > 0:
+                entry["change_label"] = change + f"（产物含 {extra_cuts} 个背景切点）"
+        elif top_sanger_pair:
             prod = top_sanger_pair["product_size"]
             cut_pos = top_sanger_pair["var_offset_in_product"]
-            frag1 = max(1, cut_pos)
-            frag2 = max(1, prod - cut_pos)
             entry["sanger_product_bp"] = prod
-            entry["digested_fragments_bp"] = sorted([frag1, frag2], reverse=True)
+            entry["digested_fragments_bp"] = sorted([max(1, cut_pos), max(1, prod - cut_pos)], reverse=True)
+            entry["extra_cut_sites"] = 0
+        entry["_sort"] = (0 if extra_cuts == 0 else 1, -len(clean_site), ename)
         hits.append(entry)
 
-    hits.sort(key=lambda h: (len(h["recognition_site"]), h["enzyme"]), reverse=True)
+    hits.sort(key=lambda h: h.pop("_sort"))
     return hits
 
 
@@ -607,13 +762,19 @@ def _check_primer_specificity(
     if est_size > max_genome_bytes:
         return False, {}
 
-    cache_key = (abs_p, st.st_mtime, tuple(sorted(clean_kmers)))
-    if cache_key in _SPEC_CACHE:
-        return True, dict(_SPEC_CACHE[cache_key])
+    cache_bucket = (abs_p, st.st_mtime)
+    bucket = _SPEC_CACHE.setdefault(cache_bucket, {})
+    if len(_SPEC_CACHE) > 8:
+        _SPEC_CACHE.clear()
+        bucket = _SPEC_CACHE.setdefault(cache_bucket, {})
 
-    # 同时统计每个 15-mer 及其反向互补链（回文序列不重复加倍）
-    rc_map = {km: revcomp(km) for km in clean_kmers}
-    query_tokens = sorted(set(clean_kmers) | set(rc_map.values()))
+    missing_kmers = [km for km in clean_kmers if km not in bucket]
+    if not missing_kmers:
+        return True, {km: bucket[km] for km in clean_kmers}
+
+    # 仅对未缓存的 15-mer 及其反向互补链流式扫描一次基因组
+    rc_map = {km: revcomp(km) for km in missing_kmers}
+    query_tokens = sorted(set(missing_kmers) | set(rc_map.values()))
     token_counts = {tok: 0 for tok in query_tokens}
 
     chunk_limit = 16 * 1024 * 1024
@@ -653,15 +814,11 @@ def _check_primer_specificity(
         if pieces:
             _flush_buf(carry + "".join(pieces))
 
-    counts: dict[str, int] = {}
-    for km in clean_kmers:
+    for km in missing_kmers:
         rc_km = rc_map[km]
-        counts[km] = token_counts[km] if rc_km == km else (token_counts[km] + token_counts[rc_km])
+        bucket[km] = token_counts[km] if rc_km == km else (token_counts[km] + token_counts[rc_km])
 
-    if len(_SPEC_CACHE) > 64:
-        _SPEC_CACHE.clear()
-    _SPEC_CACHE[cache_key] = dict(counts)
-    return True, counts
+    return True, {km: bucket[km] for km in clean_kmers}
 
 
 def _annotate_specificity(
@@ -712,8 +869,8 @@ def _design_dcaps_primers(
         return []
 
     compiled_enzymes = [
-        (ename, pattern, re.compile(f"(?=({pattern}))"), pattern.replace("[ACGT]", "N").replace("[AT]", "W"))
-        for ename, (pattern, _cut) in RESTRICTION_ENZYMES.items()
+        (ename, pattern, cut_off, re.compile(f"(?=({pattern}))"), pattern.replace("[ACGT]", "N").replace("[AT]", "W"))
+        for ename, (pattern, cut_off) in RESTRICTION_ENZYMES.items()
     ]
     candidates: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str]] = set()
@@ -744,7 +901,7 @@ def _design_dcaps_primers(
                 snp_pos = len(u_win)
                 mm_pos_in_win = snp_pos - mm_from_3p
 
-                for ename, _pat, rx, clean_site in compiled_enzymes:
+                for ename, pat, cut_off, rx, clean_site in compiled_enzymes:
                     if (ename, "F") in seen_keys:
                         continue
                     ref_m = [
@@ -773,17 +930,28 @@ def _design_dcaps_primers(
                                 continue
                             pen = sc["penalty"] + abs(sc["tm"] - tm_mm) * 1.5 + abs(prod - 170) * 0.02
                             if best_rev is None or pen < best_rev["pen"]:
-                                best_rev = {**sc, "pen": pen, "prod": prod}
+                                best_rev = {**sc, "pen": pen, "prod": prod, "dn_len": off + plen}
                     if not best_rev:
                         continue
                     seen_keys.add((ename, "F"))
                     change_type = "LOSS" if ref_m else "GAIN"
+                    dn_amp = downstream_seq[: best_rev["dn_len"]]
+                    ref_amp = mut_primer + ref_allele + dn_amp
+                    alt_amp = mut_primer + alt_allele + dn_amp
+                    ref_frags = _simulate_digest(ref_amp, pat, cut_off)
+                    alt_frags = _simulate_digest(alt_amp, pat, cut_off)
+                    cut_frags = ref_frags if ref_m else alt_frags
+                    uncut_frags = alt_frags if ref_m else ref_frags
+                    extra_cuts = max(0, len(uncut_frags) - 1)
+                    lbl = "LOSS (野生型可切，突变型不可切)" if ref_m else "GAIN (突变型可切，野生型不可切)"
+                    if extra_cuts > 0:
+                        lbl += f"（产物含 {extra_cuts} 个背景切点）"
                     candidates.append({
                         "direction": "Forward",
                         "enzyme": ename,
                         "recognition_site": clean_site,
                         "change_type": change_type,
-                        "change_label": "LOSS (野生型可切，突变型不可切)" if ref_m else "GAIN (突变型可切，野生型不可切)",
+                        "change_label": lbl,
                         "mismatch_primer": mut_primer,
                         "mismatch_primer_marked": mut_primer[:mm_idx] + f"[{alt_base.lower()}]" + mut_primer[mm_idx + 1 :],
                         "mismatch_pos_from_3p": mm_from_3p,
@@ -791,8 +959,11 @@ def _design_dcaps_primers(
                         "tm_mismatch": tm_mm,
                         "tm_pair": best_rev["tm"],
                         "product_size": best_rev["prod"],
-                        "digested_fragments_bp": sorted([best_len, best_rev["prod"] - best_len], reverse=True),
-                        "rank_key": (-len(clean_site), mm_from_3p, best_rev["pen"]),
+                        "digested_fragments_bp": cut_frags,
+                        "ref_fragments_bp": ref_frags,
+                        "alt_fragments_bp": alt_frags,
+                        "extra_cut_sites": extra_cuts,
+                        "rank_key": (0 if extra_cuts == 0 else 1, -len(clean_site), mm_from_3p, best_rev["pen"]),
                     })
 
     # 方向 B：Reverse dCAPS（反向引物 3' 端紧邻 SNP 下游）
@@ -821,7 +992,7 @@ def _design_dcaps_primers(
                 snp_pos = len(u_win)
                 mm_pos_in_win = snp_pos + 1 + mm_dn_idx
 
-                for ename, _pat, rx, clean_site in compiled_enzymes:
+                for ename, pat, cut_off, rx, clean_site in compiled_enzymes:
                     if (ename, "R") in seen_keys:
                         continue
                     ref_m = [
@@ -850,18 +1021,29 @@ def _design_dcaps_primers(
                                 continue
                             pen = sc["penalty"] + abs(sc["tm"] - tm_mm) * 1.5 + abs(prod - 170) * 0.02
                             if best_fwd is None or pen < best_fwd["pen"]:
-                                best_fwd = {**sc, "pen": pen, "prod": prod}
+                                best_fwd = {**sc, "pen": pen, "prod": prod, "up_dist": dist}
                     if not best_fwd:
                         continue
                     seen_keys.add((ename, "R"))
                     change_type = "LOSS" if ref_m else "GAIN"
                     rev_alt_base = revcomp(alt_base)
+                    up_amp = upstream_seq[-best_fwd["up_dist"] :]
+                    ref_amp = up_amp + ref_allele + dn_mut
+                    alt_amp = up_amp + alt_allele + dn_mut
+                    ref_frags = _simulate_digest(ref_amp, pat, cut_off)
+                    alt_frags = _simulate_digest(alt_amp, pat, cut_off)
+                    cut_frags = ref_frags if ref_m else alt_frags
+                    uncut_frags = alt_frags if ref_m else ref_frags
+                    extra_cuts = max(0, len(uncut_frags) - 1)
+                    lbl = "LOSS (野生型可切，突变型不可切)" if ref_m else "GAIN (突变型可切，野生型不可切)"
+                    if extra_cuts > 0:
+                        lbl += f"（产物含 {extra_cuts} 个背景切点）"
                     candidates.append({
                         "direction": "Reverse",
                         "enzyme": ename,
                         "recognition_site": clean_site,
                         "change_type": change_type,
-                        "change_label": "LOSS (野生型可切，突变型不可切)" if ref_m else "GAIN (突变型可切，野生型不可切)",
+                        "change_label": lbl,
                         "mismatch_primer": mut_rev_primer,
                         "mismatch_primer_marked": mut_rev_primer[:rev_mm_idx] + f"[{rev_alt_base.lower()}]" + mut_rev_primer[rev_mm_idx + 1 :],
                         "mismatch_pos_from_3p": mm_from_3p,
@@ -869,8 +1051,11 @@ def _design_dcaps_primers(
                         "tm_mismatch": tm_mm,
                         "tm_pair": best_fwd["tm"],
                         "product_size": best_fwd["prod"],
-                        "digested_fragments_bp": sorted([best_len, best_fwd["prod"] - best_len], reverse=True),
-                        "rank_key": (-len(clean_site), mm_from_3p, best_fwd["pen"]),
+                        "digested_fragments_bp": cut_frags,
+                        "ref_fragments_bp": ref_frags,
+                        "alt_fragments_bp": alt_frags,
+                        "extra_cut_sites": extra_cuts,
+                        "rank_key": (0 if extra_cuts == 0 else 1, -len(clean_site), mm_from_3p, best_fwd["pen"]),
                     })
 
     candidates.sort(key=lambda c: c["rank_key"])
@@ -892,6 +1077,7 @@ def design_variant_markers(
     gene_name: Optional[str] = None,
     effect: Optional[str] = None,
     check_specificity: bool = True,
+    known_snp_positions: Optional[set[int]] = None,
 ) -> dict[str, Any]:
     """端到端提取侧翼序列并生成 Sanger、KASP、CAPS、dCAPS 四合一实验验证标记方案及全基因组特异性校验。"""
     ref_u = ref_allele.strip().upper()
@@ -906,6 +1092,10 @@ def design_variant_markers(
     var_rel_end = var_rel_start + len(ref_u)
     extracted_ref = full_seq[var_rel_start:var_rel_end]
     ref_match = (extracted_ref == ref_u)
+    if not ref_u or not alt_u or ref_u == alt_u or any(b not in "ACGT" for b in ref_u + alt_u):
+        raise ValueError("REF/ALT 必须是不同的明确 A/C/G/T 序列；不支持符号等位基因。 REF/ALT must be distinct explicit DNA alleles.")
+    if not ref_match or var_rel_start < 0 or var_rel_end > len(full_seq):
+        raise ValueError(f"REF 与 FASTA 不一致 / REF-FASTA mismatch: {chrom}:{pos_1}, VCF={ref_u}, FASTA={extracted_ref or 'outside contig'}; verify assembly and coordinate.")
 
     upstream = full_seq[:var_rel_start]
     downstream = full_seq[var_rel_end:]
@@ -967,6 +1157,20 @@ def design_variant_markers(
             seqs_to_check.append(d["paired_primer"])
         spec_checked, kmer_counts = _check_primer_specificity(fasta_path, seqs_to_check)
         _annotate_specificity(sanger_pairs, kasp_set, dcaps_hits, spec_checked, kmer_counts)
+
+    if known_snp_positions:
+        var_pos = int(pos_1)
+        def _hits_known(st: int, ed: int) -> bool:
+            return any(p != var_pos and st <= p <= ed for p in known_snp_positions)
+
+        for pair in sanger_pairs:
+            pair["forward"]["overlaps_known_snp"] = _hits_known(pair["forward"]["genomic_start"], pair["forward"]["genomic_end"])
+            pair["reverse"]["overlaps_known_snp"] = _hits_known(pair["reverse"]["genomic_start"], pair["reverse"]["genomic_end"])
+            pair["overlaps_known_snp"] = pair["forward"]["overlaps_known_snp"] or pair["reverse"]["overlaps_known_snp"]
+        sanger_pairs.sort(key=lambda p: (1 if p.get("overlaps_known_snp") else 0, p["pair_penalty"]))
+        if kasp_set and kasp_set.get("common_reverse"):
+            cr = kasp_set["common_reverse"]
+            cr["overlaps_known_snp"] = _hits_known(cr["genomic_start"], cr["genomic_end"])
 
     locus_tag = f"{chrom}_{pos_1}_{ref_u}_{alt_u}"
     if gene_name:

@@ -1,3 +1,4 @@
+# Modified for PhenoBSA 1.3.8 on 2026-12-14 to reuse filtered VCF records and site metadata.
 """End-to-end orchestration for mutmap (reads -> VCF) and mutplot (VCF -> plots)."""
 
 from dataclasses import asdict, dataclass, field, replace
@@ -357,7 +358,7 @@ def _assemble_qc(cfg, filter_stats, upstream_qc=None, window_qc=None, auto_meta=
     return qc_data
 
 
-def run_plot_pipeline(cfg: PlotConfig, upstream_qc=None):
+def run_plot_pipeline(cfg: PlotConfig, upstream_qc=None, *, kept_sites=None):
     """Run downstream MutMap / MutMap+ annotation, SNP-index, smoothing, candidate exports, and plots."""
     if cfg.snpEff is not None:
         check_tools(['snpEff'], 'MutPlot')
@@ -415,7 +416,11 @@ def run_plot_pipeline(cfg: PlotConfig, upstream_qc=None):
         n_wt_bulk=cfg.n_wt_bulk,
         seed=resolved_seed,
         null_method=cfg.null_method,
+        kept_sites=kept_sites,
     )
+    if kept_sites is not None and not kept_sites.finish(filter_stats['kept_variants']):
+        kept_sites = None
+        print('[内存保护] 本次数据超过复用预算，将按原流程从 VCF 读取。', flush=True)
 
     full_depth_stats = (filter_stats.get('variant_qc') or {}).get('depths') or pre_depth_stats
     _, _, _, _, full_depth_rec = resolve_depth_bounds('auto', 'auto', full_depth_stats, no_auto_params=False)
@@ -594,7 +599,7 @@ def run_plot_pipeline(cfg: PlotConfig, upstream_qc=None):
         mutmap_plus=cfg.mutmap_plus,
     )
     summary['top_candidates'] = write_candidate_variants(
-        candidates_dir, snp_df, active_vcf, has_annotation=has_annotation, mutmap_plus=cfg.mutmap_plus
+        candidates_dir, snp_df, active_vcf, has_annotation=has_annotation, mutmap_plus=cfg.mutmap_plus, kept_sites=kept_sites
     )
     if cfg.igv:
         write_igv_tracks(tables_dir, snp_df, win_df)
@@ -635,6 +640,7 @@ def run_plot_pipeline(cfg: PlotConfig, upstream_qc=None):
     if cfg.html_report:
         try:
             from mutmap._viewer.report import build_offline_html
+            print(timestamp(), 'Building interactive HTML report.', flush=True)
             report_path = build_offline_html(
                 out_dir=cfg.out,
                 output_html=os.path.join(cfg.out, 'report.html'),

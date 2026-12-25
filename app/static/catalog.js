@@ -1,6 +1,20 @@
-// Offline PhenoBSA UI messages. ⁂ delimits fields. @0, @1, … refer to the original arguments.
+// Offline SeqFree UI messages. ⁂ delimits fields. @0, @1, … refer to the original arguments.
 window.PhenoCatalog = {
  "labels": {
+  "同时清理已完成任务的工作盘缓存": "Include work-drive caches for completed jobs",
+  "同时删除工作盘缓存": "Also delete the external work cache",
+  "确认删除": "Confirm deletion",
+  "新建分析": "New analysis",
+  "已有 VCF 可直接从这里导入，跳过 FASTQ 分组": "Import an existing VCF here to skip read pairing",
+  "野生型池株数": "WT bulk size",
+  "突变池株数": "Mutant bulk size",
+  "请填实际混池株数，默认值为 20。": "Use the actual number of individuals per bulk. Default is 20.",
+  "刷新状态": "Refresh status",
+  "自动滚动": "Auto-scroll",
+  "选择 VCF / FASTA / GFF3": "Choose VCF / FASTA / GFF3",
+  "选择 F2 突变池": "Select F₂ bulk",
+  "选择分析目标，添加文件，再核对样本分组。": "Choose a goal, add files, then check your sample assignments.",
+
   "开发单位与联系信息": "Developer and contact information",
   "开发单位与反馈联系": "Developer & Bug Feedback",
   "📄 VCF 命名：": "VCF name:",
@@ -48,7 +62,7 @@ window.PhenoCatalog = {
   "若野生型对照也是 F2 混池（而非亲本单株），选择此项自动计算 ΔSNP-index": "Select this option for two F₂ bulks to calculate the ΔSNP-index.",
   "仅适用于纯系参考基因组背景（如纯正日本晴 / Col-0）：不传野生型，仅凭 F2 突变池对比参考基因组": "Use the reference as the control only if the background matches the assembly, such as Nipponbare or Col-0.",
   "免复制直接挂载合并 VCF、FASTA 或 GFF3，适合任意体积大文件": "Select a joint VCF, FASTA or GFF3 directly on disk without copying it.",
-  "适合直接从网页上传中小型 VCF / GFF3；GB 级大 FASTQ 强烈建议用上方秒加载按钮": "Upload small VCF or GFF3 files here. For large FASTQ files, use the local file picker above.",
+  "适合直接从网页上传中小型 VCF / GFF3；GB 级大 FASTQ 强烈建议用上方本机文件选择按钮": "Upload small VCF or GFF3 files here. For large FASTQ files, use the local file picker above.",
   "测序公司已清洗的 Clean Data 勾选此项跳过 fastp 直连比对；未去接头的 Raw Data 请取消勾选": "Select for trimmed, filtered reads. Clear for raw reads that still require fastp.",
   "无亲本单混池模式下仅保留经典 EMS 转换 (G→A / C→T)，大幅抑制亚系背景噪音": "In single-bulk mode, retain only canonical EMS transitions (G→A or C→T).",
   "默认自动避开系统 C 盘并选空间最充裕的数据盘，也可手动指定任意本机可用硬盘符存放 BAM 与排序缓存": "Choose a drive for BAM and sort files. Automatic selection favors the data drive with the most free space.",
@@ -84,7 +98,7 @@ window.PhenoCatalog = {
   "自动汇总全部存在突变的基因及其功能注释（Note / description）": "Summarize genes with variants and their functional annotations.",
   "剔除低深度测序假阳性与双方共有背景多态性，精准保留待测材料相对野生型的真实突变位点。": "Filter low-depth calls and shared polymorphisms to prioritize variants in the test sample.",
   "PNG 高清位图 (200 DPI)": "PNG image (200 dpi)",
-  "移码突变与框内缺失是品系变异及基因编辑（如 CRISPR/Cas9）最关键的致病/表型突变类型": "Retain frameshift and in-frame variants when comparing lines or screening edited plants.",
+  "移码突变与框内缺失是品系变异中最关键的致病/表型突变类型": "Retain frameshift and in-frame variants when comparing lines or cultivars.",
   "适合 EMS 化学诱变突变体单株精筛；普通自然品种比较或物理诱变请保持关闭": "Use for EMS mutants. Leave off for natural variation or physical mutagenesis.",
   "支持全自动一键配置本机环境（免敲命令、自动避开 C 盘保护系统空间），或一键生成服务器运行脚本。": "Set up the local environment or export scripts for a Linux server.",
   "正在自动配置本机 FASTQ 分析环境…": "Configuring the local FASTQ environment…",
@@ -247,7 +261,7 @@ window.PhenoCatalog = {
   "已带回该任务参数，修改后即可重新运行": "Parameters restored. Review them before rerunning.",
   "可复现命令已复制到剪贴板": "Command copied to the clipboard.",
   "已复制带 [REF/ALT] 标记的侧翼 FASTA 序列": "Copied the flanking FASTA sequence with [REF/ALT] marked.",
-  "已切换为 v3.0 智能自动调参预设": "Selected the v3.0 automatic parameter preset.",
+  "已切换为智能自动调参预设": "Selected the smart automatic parameter preset.",
   "已开启 SNP + INDEL 联合定位预设": "Enabled joint SNP and indel mapping.",
   "已切换为经典水稻固定滑窗参数（2Mb / 100kb）": "Selected the rice preset with a 2 Mb window and a 100 kb step.",
   "已重置全部输入与参数": "All inputs and parameters reset.",
@@ -332,7 +346,7 @@ window.PhenoCatalog = {
   "仅 G>A/C>T": "G>A/C>T only",
   "全类型": "All types",
   "控制移码缺失纳入与 EMS 转换筛查": "Control indel inclusion and EMS transition filtering.",
-  "# MutMap Studio 材料对比模式（纯 Python 原生）": "# MutMap Studio sample comparison (Python)",
+  "# SeqFree 材料对比模式（纯 Python 原生）": "# SeqFree sample comparison (Python)",
   "最短 Contig 长度 (--min-contig-len)": "Minimum contig length (--min-contig-len)",
   "显著性阈值算法 (--null-method)": "Significance threshold method (--null-method)",
   "随机种子 (--seed)": "Random seed (--seed)",
@@ -544,9 +558,9 @@ window.PhenoCatalog = {
   "暂无高优先级克隆基因靶点。": "No high-priority gene matches.",
   "全部农艺表型大类": "All agronomic trait classes",
   "当前筛选条件下暂无匹配的变异-表型-基因关联记录。": "No variant–trait–gene records match these filters.",
-  "① 选择【野生型亲本 / WT 对照】文件（按住 Ctrl 框选 _1 和 _2，免复制秒加载）": "① Select wild-type parent / WT files (Ctrl-select _1 and _2 to use local paths)",
-  "② 选择【F2 突变株混池 / 待测材料】文件（按住 Ctrl 框选 _1 和 _2，免复制秒加载）": "② Select F2 mutant bulk / test sample files (Ctrl-select _1 and _2 to use local paths)",
-  "选择合并双样本 VCF，或参考基因组 FASTA / GFF3（免复制秒加载）": "Select a two-sample VCF or reference FASTA / GFF3 file",
+  "① 选择【野生型亲本 / WT 对照】文件（按住 Ctrl 框选 _1 和 _2，免复制）": "① Select wild-type parent / WT files (Ctrl-select _1 and _2 to use local paths)",
+  "② 选择【F2 突变株混池 / 待测材料】文件（按住 Ctrl 框选 _1 和 _2，免复制）": "② Select F2 mutant bulk / test sample files (Ctrl-select _1 and _2 to use local paths)",
+  "选择合并双样本 VCF，或参考基因组 FASTA / GFF3（免复制）": "Select a two-sample VCF or reference FASTA / GFF3 file",
   "已对调野生型对照与突变体样本列": "Swapped wild-type and mutant sample columns.",
   "网络异常，未能上传附件": "Network error. Unable to upload the file.",
   "• 推荐点击「取消」，改用上方【📂 选择野生型文件 / 选择 F2 突变池文件（秒加载）】：0.1 秒直接引用本机路径，完全不复制、不额外占硬盘！": "• Select Cancel to use the file picker above. Local files can be referenced without copying them.",
@@ -751,7 +765,7 @@ window.PhenoCatalog = {
   "花生 Tifrunner": "Peanut Tifrunner",
   "油料 · 四倍体花生": "Oil crops · tetraploid peanut",
   "下载 755 MB / 解压 2.5 GB": "755 MB download / 2.5 GB extracted",
-  "栽培四倍体花生 Tifrunner（20 条染色体）NCBI 官方参考基因组与 GFF3 注释，适合花生 BSA-seq。": "NCBI Tifrunner reference and GFF3 annotation (20 chromosomes) for peanut BSA-seq.",
+  "栽培四倍体花生 Tifrunner（20 条染色体）NCBI 官方参考基因组与 GFF3 注释，适合花生基因定位与变异分析。": "NCBI Tifrunner reference and GFF3 annotation (20 chromosomes) for peanut mapping and variant analysis.",
   "番茄 Tomato": "Tomato",
   "番茄 Heinz 1706 · SL3.0 (ITAG)": "Tomato Heinz 1706 · SL3.0 (ITAG)",
   "番茄 SL3.0": "Tomato SL3.0",
@@ -866,7 +880,7 @@ window.PhenoCatalog = {
   "[可跑]": "[Supported]",
   "[建议服务器]": "[Server suggested]",
   "装前建议 :": "Setup recommendations",
-  "Windows 本地全可视化 BSA-seq 与表型关联基因克隆工作台（支持中英双语切换）": "Local BSA-seq mapping and trait association workspace for Windows (English / Chinese)",
+  "SeqFree 本地全可视化植物重测序分析工作台（支持中英双语切换）": "SeqFree local desktop workbench for plant resequencing (English / Chinese)",
   "无法保存使用向导状态": "Could not save guide preferences.",
   "上传的附件内容为空。": "Uploaded file is empty.",
   "无法打开指定路径，请确认文件或目录存在。": "Cannot open the path. Verify that the file or directory exists.",
@@ -889,7 +903,7 @@ window.PhenoCatalog = {
   "复用的野生型 BAM": "Reusable wild-type BAM",
   "样本 1 R1 FASTQ": "Sample 1 R1 FASTQ",
   "样本 1 R2 FASTQ": "Sample 1 R2 FASTQ",
-  "启动 PhenoBSA 本地可视化基因克隆工作台": "Start PhenoBSA locally",
+  "启动 SeqFree 本地可视化基因克隆工作台": "Start SeqFree locally",
   "监听地址（默认 127.0.0.1）": "Bind address (default 127.0.0.1)",
   "监听端口（0 表示自动从 18765 起分配空闲端口）": "Port (0 selects a free port starting at 18765)",
   "启动时不自动打开系统浏览器": "Do not launch the browser at startup",
@@ -988,6 +1002,8 @@ window.PhenoCatalog = {
   "已手动终止": "Stopped by user",
   "上次运行因服务关闭中断": "Previous run interrupted by service shutdown",
   "任务在后台执行期间服务已关闭，请重新提交运行。": "The service closed during the run. Submit the analysis again.",
+  "启动 WSL2": "Starting WSL2",
+  "旧版在启动 WSL2 脚本时退出（退出码 74）。当前版本已更换启动方式，可用原参数重新运行。": "The old WSL2 launcher failed (exit 74). Retry with the same settings using the updated launcher.",
   "上游环境核查": "Environment check",
   "上游 fastp 质控去接头": "fastp QC and adapter trimming",
   "上游基因组比对与去重": "Alignment and duplicate removal",
@@ -1022,11 +1038,14 @@ window.PhenoCatalog = {
   "MutMap+ / QTL-seq (双混池)": "MutMap+ / QTL-seq (two bulks)",
   "材料 vs 野生型比较基因组": "Sample vs. wild type",
   "标准 MutMap (亲本 vs 突变池)": "Standard MutMap (parent vs. mutant bulk)",
-  "PhenoBSA · 标准化 BSA-seq Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）": "PhenoBSA · Resumable BSA-seq alignment of clean reads without fastp",
+  "SeqFree · 标准化 Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）": "SeqFree · Resumable alignment of clean reads without fastp",
+  "PhenoBSA · 标准化 BSA-seq Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）": "SeqFree · Resumable BSA-seq alignment of clean reads without fastp",
   "Clean Data（跳过 fastp 去接头，直连参考基因组比对）": "Clean reads (align without fastp)",
-  "PhenoBSA · 标准化 BSA-seq Clean Data（含 fastp 复检清洗）流水线": "PhenoBSA · BSA-seq analysis of clean reads with additional fastp trimming",
+  "SeqFree · 标准化 Clean Data（含 fastp 复检清洗）流水线": "SeqFree · Analysis of clean reads with additional fastp trimming",
+  "PhenoBSA · 标准化 BSA-seq Clean Data（含 fastp 复检清洗）流水线": "SeqFree · BSA-seq analysis of clean reads with additional fastp trimming",
   "Clean Data（已开启 fastp 复检清洗，确保彻底无接头与低质量末端）": "Clean reads (additional fastp trimming enabled)",
-  "PhenoBSA · 标准化 BSA-seq Raw Data 上游处理流水线（支持断点续跑）": "PhenoBSA · Resumable BSA-seq raw read processing",
+  "SeqFree · 标准化 Raw Data 上游处理流水线（支持断点续跑）": "SeqFree · Resumable raw read processing",
+  "PhenoBSA · 标准化 BSA-seq Raw Data 上游处理流水线（支持断点续跑）": "SeqFree · Resumable BSA-seq raw read processing",
   "Raw Data（原始下机双端 FASTQ，启用 fastp 自动去接头与滑窗质控）": "Raw paired-end FASTQ (fastp adapter trimming and sliding-window QC)",
   "Raw Data（已手动关闭 fastp，直连参考基因组比对）": "Raw reads (fastp disabled, align directly)",
   "文件路径或环境名包含无效换行符或空字符。": "Invalid newline or null character in a path or environment name.",
@@ -1087,7 +1106,7 @@ window.PhenoCatalog = {
   "未能获得管理员授权开启 WSL2 功能。请再次点击一键配置并在系统弹窗中点击「是」。": "WSL2 needs administrator permission. Retry setup and select Yes in the Windows dialog.",
   "系统 WSL2 功能已开启！正在提前预缓存安装包，重启后将全自动秒装完成…": "WSL2 features enabled. Caching packages before restart…",
   "Ubuntu 24.04 LTS WSL 镜像": "Ubuntu 24.04 LTS WSL image",
-  "Windows WSL2 功能已为您自动开启，并已登记开机自动续装！只需重启一次电脑，重新登录后系统将自动完成剩余环境配置并自动打开 MutMap Studio，无需任何手动操作。": "WSL2 enabled. Restart once. After sign-in, setup will finish and the workspace will reopen automatically.",
+  "Windows WSL2 功能已为您自动开启，并已登记开机自动续装！只需重启一次电脑，重新登录后系统将自动完成剩余环境配置并自动打开 SeqFree，无需任何手动操作。": "WSL2 enabled. Restart once. After sign-in, setup will finish and SeqFree will reopen automatically.",
   "[内核更新] 正在自动更新 WSL2 内核组件…": "[Kernel] Updating WSL2 components…",
   "正在通过国内高速镜像下载 Ubuntu 24.04 LTS（约 340 MB，支持断点续传）…": "Downloading Ubuntu 24.04 LTS from a regional mirror (~340 MB, resumable)…",
   "Ubuntu 24.04 LTS 镜像": "Ubuntu 24.04 LTS image",
@@ -1184,7 +1203,7 @@ window.PhenoCatalog = {
   "已有 .vcf / .vcf.gz？直接在本机秒级运行多算法交叉验证与引物设计。": "Use a VCF or VCF.GZ file for local mapping, method comparison and primer design.",
   "暂无历史任务，点击上方“快速体验”即可一键试跑。": "No previous runs. Select an example to explore the results.",
   "全基因组差异分析": "Genome-wide comparison",
-  "BSA-seq 分析工作台": "BSA-seq and variant analysis",
+  "SeqFree 分析工作台": "SeqFree Analysis Workbench",
   "按您手头的数据类型选择入口：已有 VCF 可纯 Windows 秒级定位；Raw / Clean Data 可原生体检后一键构建或执行上游流程。": "Choose an input format. Analyze VCF files locally or process paired-end reads with WSL2 or a Linux server.",
   "无缝全可视化定位": "Genetic mapping",
   "🔍 打开交互缩放图谱": "Open viewer",
@@ -1792,7 +1811,7 @@ window.PhenoCatalog = {
    "Only “@0” will be aligned. The selected reference (e.g. Nipponbare) serves as the control for variant, gene and trait summaries."
   ],
   [
-   "🧪 无亲本单混池 MutMap (vs Reference)：仅比对突变池「⁂」并以参考基因组作为虚拟 0/0 亲本（适合与参考基因组同源的纯系，如纯正日本晴/Col-0；默认开启 EMS G→A/C→T 过滤降噪并自动检测背景失配）。",
+   "🧪 无亲本单混池 MutMap (vs Reference)：仅比对突变池「⁂」并以参考基因组作为虚拟 0/0 亲本（适合与参考基因组同源的纯系，如纯正日本晴/Col-0；按需勾选 EMS G→A/C→T 过滤降噪并自动检测背景失配）。",
    "Single-bulk MutMap · Aligning only “@0” with the reference as a virtual 0/0 parent. For reference-matched lines (e.g. Nipponbare or Col-0). EMS transition filtering and background checks are enabled by default."
   ],
   [
@@ -1848,7 +1867,7 @@ window.PhenoCatalog = {
    "Single sample vs. reference · Reference as WT control vs. “@0”"
   ],
   [
-   "🧪 无亲本单混池 MutMap (vs Reference)：参考基因组虚拟亲本 vs「⁂」（默认开启 EMS G→A/C→T 降噪与背景失配检测）",
+   "🧪 无亲本单混池 MutMap (vs Reference)：参考基因组虚拟亲本 vs「⁂」（按需勾选 EMS G→A/C→T 降噪与背景失配检测）",
    "Single-bulk MutMap · Virtual parent vs. “@0” (EMS filtering and background checks enabled by default)"
   ],
   [
@@ -1976,8 +1995,8 @@ window.PhenoCatalog = {
    "The workspace is on C. Consider moving it to @0."
   ],
   [
-   "便携版支持绿色免安装任意移动，将整个文件夹剪切到 ⁂\\PhenoBSA 后直接双击 PhenoBSA.exe 即可继续使用（历史任务与设置不丢失）。",
-   "Move the entire folder to @0\\PhenoBSA and open PhenoBSA.exe to retain run history and settings."
+   "便携版支持绿色免安装任意移动，将整个文件夹剪切到 ⁂\\SeqFree 后直接双击 SeqFree.exe 即可继续使用（历史任务与设置不丢失）。",
+   "Move the entire folder to @0\\SeqFree and open SeqFree.exe to retain run history and settings."
   ],
   [
    "CPU 核心 : ⁂ 逻辑核（推荐比对线程: ⁂）",
@@ -2068,8 +2087,8 @@ window.PhenoCatalog = {
    "Custom gene import failed. @0"
   ],
   [
-   "PhenoBSA v⁂ Ready (Bilingual EN / 中文)",
-   "PhenoBSA v@0 ready (EN / ZH)"
+   "SeqFree v⁂ Ready (Bilingual EN / 中文)",
+   "SeqFree v@0 ready (EN / ZH)"
   ],
   [
    "找不到自定义克隆基因表：⁂",
@@ -2528,7 +2547,7 @@ window.PhenoCatalog = {
    "[2/3] Creating or updating the @0 environment…"
   ],
   [
-   "[完成] 上游环境 ⁂ 已就绪！现在可在 MutMap Studio 点击「重新检测环境」并一键端到端运行。",
+   "[完成] 上游环境 ⁂ 已就绪！现在可在 SeqFree 点击「重新检测环境」并开始运行。",
    "[Complete] Environment @0 ready. Select “Check environment” to enable local runs."
   ],
   [
@@ -2581,7 +2600,7 @@ window.PhenoCatalog = {
   ]
  ],
  "rich": {
-  "express-hero-desc": "Use paired-end reads or a VCF file to investigate <strong>candidate genes, sequence variants and associated traits</strong>.",
+  "express-hero-desc": "Choose a goal, add files, then check your sample assignments.",
   "home-tip-report": "When enabled, the interactive report is saved as a standalone <code>report.html</code> file for offline viewing.",
   "up-clean-banner": "<div><strong>Clean Data</strong> · Adapter trimming with <code>fastp</code> is off by default. Check R1/R2 quality before alignment.</div>",
   "express-common-hint": "Joint VCF / FASTA / GFF3",
@@ -2589,27 +2608,27 @@ window.PhenoCatalog = {
  },
  "script": [
   [
-   "PhenoBSA · 标准化 BSA-seq Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）",
-   "PhenoBSA · Resumable BSA-seq alignment of clean reads without fastp"
+   "SeqFree · 标准化 Clean Data 直连比对流水线（跳过 fastp，支持断点续跑）",
+   "SeqFree · Resumable alignment of clean reads without fastp"
   ],
   [
    "若国内清华镜像可达且尚未配置自定义源，则启用清华 conda-forge / bioconda 加速",
    "Use the Tsinghua mirror when reachable and no custom channels are configured"
   ],
   [
-   "PhenoBSA · 标准化 BSA-seq Clean Data（含 fastp 复检清洗）流水线",
-   "PhenoBSA · BSA-seq analysis of clean reads with additional fastp trimming"
+   "SeqFree · 标准化 Clean Data（含 fastp 复检清洗）流水线",
+   "SeqFree · Analysis of clean reads with additional fastp trimming"
   ],
   [
    "输出 BAM、索引、质控报告与保留 GT:AD:ADF:ADR 的 VCF。使用 bash 运行。",
    "Run with bash. Outputs include BAM, indexes, QC reports and VCF with GT:AD:ADF:ADR."
   ],
   [
-   "PhenoBSA · 标准化 BSA-seq Raw Data 上游处理流水线（支持断点续跑）",
-   "PhenoBSA · Resumable BSA-seq raw read processing"
+   "SeqFree · 标准化 Raw Data 上游处理流水线（支持断点续跑）",
+   "SeqFree · Resumable raw read processing"
   ],
   [
-   " 已就绪！现在可在 MutMap Studio 点击「重新检测环境」并一键端到端运行。",
+   " 已就绪！现在可在 SeqFree 点击「重新检测环境」并开始运行。",
    " ready. Select Check environment to enable local runs."
   ],
   [

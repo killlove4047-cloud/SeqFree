@@ -1,4 +1,4 @@
-/* PhenoBSA · Simplified Chinese / English. Language is a view preference. */
+/* SeqFree · Simplified Chinese / English. Language is a view preference. */
 (function () {
   "use strict";
 
@@ -93,9 +93,9 @@
   /* ==================== 含富文本 HTML 的元素精确英译（按 ID） ==================== */
   const HTML_ID_EN = {
     "express-hero-desc":
-      '100% visual desktop workflow, zero command line — from NGS reads straight to <strong>causal genes, differential variants &amp; phenotypes</strong>.',
+      'Configure Step 1 → Step 2 → Step 3; launch once all checklist items are ready.',
     "express-common-hint":
-      'Merged VCF / Custom FASTA / GFF3',
+      'Have a VCF already? Import directly on the right to skip alignment (~1 min).',
     "home-tip-report":
       'Every run outputs a standalone offline <code>report.html</code> that collaborators can open in any browser.',
     "up-clean-banner":
@@ -105,7 +105,7 @@
     "up-fastp-desc":
       'Flags: <code>-q 20 -l 50 --cut_front --cut_tail --detect_adapter_for_pe</code>. Switch to Clean Data mode above to skip when reads are pre-cleaned.',
     "legal-subtitle":
-      '<strong>PhenoBSA</strong> is open-source under <strong>GNU GPL-3.0-or-later</strong> (Zenodo Concept DOI: <code>10.5281/zenodo.25012994</code>). All third-party engines and public databases are cited with license boundaries below.',
+      '<strong>SeqFree</strong> (evolved from PhenoBSA v1.x) is open-source under <strong>GNU GPL-3.0-or-later</strong> (Concept DOI: <code>10.5281/zenodo.25012994</code>). All third-party engines and public databases are cited with license boundaries below.',
     "legal-compliance-note":
       '⚠ <strong>Compliance Notice</strong>: Software licensing (GPL-3.0) is independent of third-party database terms. Built-in Oryzabase / RAP-DB indexes are for <strong>non-profit academic research</strong> only; commercial breeding or services must obtain authorization from respective providers or replace them via Custom Cloned-Gene CSV Import. See <code>LICENSE</code> and <code>THIRD_PARTY_LICENSES.md</code> for full terms.',
     "app-dev-footer":
@@ -118,15 +118,135 @@
   const EXACT_TEXT_EN = {
     // 顶部栏
     "首页": "Home",
+    "新建分析": "New Analysis",
+    "专业调参": "Advanced",
     "分析工作台": "Workbench",
     "运行进度": "Progress",
     "结果中心": "Results",
     "基因组库": "Genomes",
     "历史记录": "History",
     "硬件体检": "Hardware",
+    "硬件": "System",
     "引用与许可": "Cite & License",
+    "关于/引用": "About & Cite",
+    "关于": "About",
     "引擎就绪": "Ready",
     "连接异常": "Disconnected",
+
+    // 新建分析双栏 + Step 1/2/3 + 就绪清单
+    "新建分析任务": "New Analysis",
+    "按 Step 1 → Step 2 → Step 3 顺序配置，右侧清单全部打勾即可一键启动。": "Configure Step 1 → Step 2 → Step 3; launch once all checklist items are ready.",
+    "▷ 试用内置示例": "▷ Try Built-in Demo",
+    "选择分析类型": "Analysis Type",
+    "选择常规重测序应用场景：基因定位克隆、转基因成分与插入位点检测、基因编辑与材料变异检测，或双基因组组装差异比对": "Choose a routine workflow: gene cloning, transgene & insertion audit, gene editing & line variant diff, or two-genome assembly comparison",
+    "基因定位克隆 (MutMap / BSA)": "Gene Cloning (MutMap / BSA)",
+    "混池重测序定位 · SNP-index 三算法共识 · 4.1 万克隆基因库": "Bulk resequencing mapping · 3-algorithm SNP-index consensus · 41k cloned-gene KB",
+    "转基因成分与插入位点检测": "Transgene & Insertion Audit",
+    "Transgene-Free 筛查 · 46 元件库/自定义载体 · 基因组插入位点定位": "Transgene-Free screening · 46-element panel / custom vector · Insertion locus mapping",
+    "基因编辑与材料变异检测": "Gene Editing & Line Variant Diff",
+    "CRISPR 靶点/PAM 验证 · 诱变/品种差异 · 突变基因表与引物设计": "CRISPR target/PAM check · Mutant/cultivar diff · Mutated genes & primers",
+    "双基因组组装差异比对": "Two-Genome Assembly Comparison",
+    "品种 A vs B 组装 FASTA 共线性比对 · SNP/InDel 与大片段 SV": "Assembly A vs. B FASTA synteny alignment · SNPs/InDels & large SVs",
+    "选择本机基准 FASTA": "Select Local Reference FASTA",
+    "选择本机对比 FASTA": "Select Local Query FASTA",
+    "选择待检 FASTQ / BAM（多选）": "Select Target FASTQ / BAM (Multi)",
+    "转基因载体序列与外源元件": "Transgene Vectors & Elements",
+    "可选": "Optional",
+    "默认已启用内置 46 元件库；可选上传完整载体文件或手动添加自定义序列单元": "Built-in 46-element panel enabled by default; optionally upload a vector or add custom sequences",
+    "基因编辑靶点 / PAM 验证": "Gene-Editing Target / PAM Verification",
+    "可选 · 多基因编辑": "Optional · Multiplex",
+    "🧬 转基因检测示例 (4 株)": "🧬 Transgene Demo (4 Lines)",
+    "▶ 一键试跑 4 株水稻转基因示例": "▶ Run 4-Line Rice Transgene Demo",
+    "🧬 转基因与插入位点报告": "🧬 Transgene & Insertion Report",
+    "1. 多株转基因与无转基因（T-DNA）判定总表": "1. Transgene & T-DNA Screening Summary",
+    "2. 植物基因组插入位点与基因定位": "2. Plant Genome Insertion Loci & Host Gene Mapping",
+    "3. 残留转基因元件明细与生物学注释": "3. Detected Transgene Elements & Biological Annotations",
+    "4. 转基因覆盖度与元件残留分布图": "4. Transgene Coverage & Residual Plots",
+    "强制 minimap2（全基因组高速 · Win WSL2 / Mac 本机）": "Force minimap2 (Fast whole-genome · Win WSL2 / Mac native)",
+    "图谱显示模式": "Plot Display Mode",
+    "候选结果视角": "Candidate View",
+    "放入测序数据（或直接导入 VCF）": "Sequencing Data (or Direct VCF)",
+    "大体积 FASTQ 请直接点击按钮挂载本机文件，零复制秒选": "Click buttons below to mount large local FASTQ files with zero copying",
+    "选择文件 (FASTQ/BAM)": "Pick Files (FASTQ/BAM)",
+    "⚡ 复用历史 WT BAM": "⚡ Reuse WT BAM",
+    "选择 F2 突变池": "Pick F2 Mutant Bulk",
+    "已有 VCF？点右侧按钮直接导入，跳过比对（约 1 分钟出图）": "Have a VCF? Import directly on the right to skip alignment (~1 min)",
+    "参考基因组与基础参数": "Reference Genome & Basic Options",
+    "默认只保留核心参数，工作盘已自动优选高速固态盘": "Only essential parameters shown; scratch drive auto-prefers fast SSD",
+    "测序数据类型：": "Sequencing Data Type:",
+    "测序数据类型": "Sequencing Data Type",
+    "⚡ Clean Data 直连（已去接头）": "⚡ Clean Data Direct (Adapter-Free)",
+    "Raw Data（自动清洗）": "Raw Data (Auto fastp QC)",
+    "请填实际混池株数，默认 20。": "Enter actual individuals per bulk (default: 20).",
+    "默认 20；仅影响 p95/p99 置信线（20–50 株差异小，小混池建议填实测株数）。": "Default 20; only affects p95/p99 thresholds (minimal difference for 20–50 plants; enter actual count for small bulks).",
+    "💾 工作盘目录：": "💾 Scratch Drive:",
+    "更多选项（VCF 命名 · EMS 降噪 · 专业调参）": "More Options (VCF Name · EMS Filter · Advanced)",
+    "更多选项（混池株数 · VCF 命名 · EMS 降噪 · 专业调参）": "More Options (Bulk Size · VCF Name · EMS Filter · Advanced)",
+    "展开专业调参工作台 →": "Open Advanced Workbench →",
+    "＋ 选择/下载其他作物…": "＋ More Crops…",
+    "分析就绪清单": "Analysis Readiness",
+    "待完善": "Incomplete",
+    "立即开始分析 →": "Start Analysis →",
+    "清空已选文件": "Clear Files",
+    "📄 VCF 命名：": "📄 VCF Name:",
+    "📁 VCF 库": "📁 VCF Library",
+    "留空自动按材料名生成": "Auto-name from sample if blank",
+
+    // 精简后结果中心
+    "⬇ 导出与分享 ▾": "⬇ Export & Share ▾",
+    "管理 / 清理缓存 →": "Manage / Clean Cache →",
+    "» 展开历史记录": "» Show History",
+    "« 收起": "« Hide",
+    "收起侧边栏": "Collapse sidebar",
+    "刷新历史列表": "Refresh history",
+    "搜索任务、材料或类型…": "Search runs, samples or modes…",
+    "👁 预览 / 打印离线报告": "👁 Preview / Print Report",
+    "新标签打开同源排版报告，可直接打印或存 PDF": "Open unified-layout report in a new tab for printing or PDF export",
+    "📄 导出离线报告 (.html)": "📄 Export Offline Report (.html)",
+    "保存当前完整总览报告，离线双击可看": "Save standalone HTML report for offline viewing & sharing",
+    "↗ 新标签页全屏查看报告": "↗ Open Fullscreen Report",
+    "独立窗口全屏浏览同一份报告": "View the same report fullscreen in a new browser tab",
+    "🧬 下载上游变异文件 (.vcf.gz)": "🧬 Download Upstream VCF (.vcf.gz)",
+    "保留完整 GT:AD 原始变异结果": "Raw called variants with complete GT:AD fields",
+    "🎯 定位结论总览": "🎯 Overview",
+    "🔍 交互缩放图谱": "🔍 Interactive Plot",
+    "🧬 表型基因关联": "🧬 Phenotype Links",
+    "🧪 引物设计": "🧪 Primer Design",
+    "📊 多算法验证": "📊 Multi-Method",
+    "📋 明细表与质控 ▾": "📋 Tables & QC ▾",
+    "质控与参数明细": "QC & Parameters",
+    "⬇ 保存高清图": "⬇ Save HD Plot",
+    "⬇ 导出出版图 (300 DPI / 矢量) ▾": "⬇ Export Figure (300 DPI / Vector) ▾",
+    "全基因组峰值图 · PNG (300 DPI)": "Genome-wide plot · PNG (300 DPI)",
+    "全基因组峰值图 · PDF 矢量图": "Genome-wide plot · PDF vector",
+    "全基因组峰值图 · SVG 矢量图": "Genome-wide plot · SVG vector",
+    "分染色体峰值图 · PNG (300 DPI)": "Per-chromosome plot · PNG (300 DPI)",
+    "分染色体峰值图 · PDF 矢量图": "Per-chromosome plot · PDF vector",
+    "分染色体峰值图 · SVG 矢量图": "Per-chromosome plot · SVG vector",
+    "位图，适合插入文档与 PPT": "Raster image for documents and slides",
+    "投稿排版推荐": "Recommended for journal layout",
+    "AI / CorelDRAW 可编辑": "Editable in Illustrator / CorelDRAW",
+    "每条染色体一个子图": "One panel per chromosome",
+    "2. 显著峰区（点击峰区即可筛选下方基因 / 位点）": "2. Significant peaks (click a peak to filter genes / sites below)",
+    "自动合并超过 p95 / p99 阈值的显著窗口，并附带 G'-value / ED⁴ 跨算法验证标识": "Windows above p95 / p99 are merged automatically, with G'-value / ED⁴ cross-validation badges",
+    "3. 峰区内的候选变异基因 / 位点": "3. Candidate genes / variant sites in peaks",
+    "🧬 候选基因": "🧬 Candidate genes",
+    "📍 变异位点": "📍 Variant sites",
+    "搜索基因、位置、效应、HGVS…": "Search gene, position, effect, HGVS…",
+    "染色体 & 位置": "Chromosome & position",
+    "等级与效应": "Impact & effect",
+    "基因": "Gene",
+    "HGVS 变化": "HGVS change",
+    "深度 / SNP-index": "Depth / SNP-index",
+    "操作": "Action",
+    "🖼 静态出版图": "🖼 Static Plot",
+    "↗ 全屏打开图谱": "↗ Fullscreen Plot",
+    "📊 导出候选基因清单 (Excel CSV)": "📊 Export Candidate Genes (CSV)",
+    "导出排序后的候选基因表（含功能与表型）": "Download prioritized candidate genes table (CSV)",
+    "打包保存单文件离线报告，离线双击可看": "Save standalone single-file HTML report for offline viewing",
+    "⚡ 命中结构域": "⚡ Domain Hit",
+    "蛋白功能 · 结构域 · 克隆基因表型": "Protein Function · Domains · Cloned Phenotype",
+    "生成独立交互缩放图谱（interactive_viewer.html，可在结果总览与离线报告内一键切换）": "Generate interactive chromosome explorer (interactive_viewer.html, toggleable in Overview and offline report)",
 
     // 首页 Hero & Mail Composer
     "生信图形桌面时代 · 完全可视化操作 · 告别黑框命令行":
@@ -142,6 +262,14 @@
     "像发邮件一样，拖入附件点发送，秒级完成突变体定位克隆":
       "Attach sequencing files like an email — map causal genes in one click",
     "分析目标": "Goal",
+    "测序策略：": "Strategy:",
+    "测序策略": "Sequencing Strategy",
+    "全基因组 (WGS)": "Whole Genome (WGS)",
+    "🎯 外显子捕获 (Exome)": "🎯 Exome Capture (WES)",
+    "默认从 GFF3 自动提取外显子 ±200 bp（零配置）": "Auto-extracts exons ±200 bp from GFF3 (zero-config)",
+    "📂 选捕获 BED（可选）": "📂 Capture BED (Optional)",
+    "清除 BED": "Clear BED",
+    "扩增子捕获（跳过 PCR 去重）": "Amplicon Capture (Skip PCR Markdup)",
     "MutMap 突变体定位克隆": "MutMap / BSA Gene Cloning",
     "SNP-index 图 · 预测定位区间 · 候选基因": "SNP-index plots · Mapping intervals · Candidate genes",
     "品种/材料 vs 野生型变异对比": "Line / Mutant vs. Wild-Type",
@@ -152,6 +280,7 @@
     "🧪 无亲本单混池 (vs 参考基因组)": "Single-Bulk vs. Ref (No WT)",
     "野生型亲本 (WT)": "Wild-Type Parent (WT)",
     "双端 R1+R2 FASTQ 或复用已有 WT .bam": "Paired R1+R2 FASTQ or reusable WT .bam",
+    "推荐配本实验室自有 WT（扣减内源及亚系背景，支持复用 WT BAM）": "Own lab WT recommended (subtracts endogenous & sub-line background; WT BAM reusable)",
     "选择野生型 FASTQ / WT BAM": "Pick WT FASTQ / WT BAM",
     "F2 突变株混池": "F2 Mutant Bulk",
     "双端 R1+R2 FASTQ 或合并 VCF": "Paired R1+R2 FASTQ or merged VCF",
@@ -161,7 +290,6 @@
     "一键启动全自动分析 →": "Launch One-Click Analysis →",
     "添加测序文件后立即激活": "Ready once files attached",
     "1 秒试跑演示：": "Try 1-Click Demo:",
-    "1 秒试发演示：": "Try 1-Click Demo:",
     "Clean Data 全流程": "Clean Data E2E",
     "MutMap VCF": "MutMap VCF",
     "MutMap+": "MutMap+",
@@ -172,7 +300,6 @@
     "选野生型双端 R1+R2，或复用已有 WT .bam": "Select WT R1+R2, or reuse an existing WT .bam",
     "📂 选择野生型文件（秒加载）": "📂 Select WT Files (Instant)",
     "📂 选择野生型 / WT BAM": "📂 Pick WT FASTQ / BAM",
-    "⚡ Clean Data 极速直连（跳过 fastp）": "⚡ Clean Data Direct (Skip fastp)",
     "🧪 仅保留 EMS 转换 (G→A / C→T 降噪)": "🧪 EMS Transitions Only (G→A / C→T)",
     "无亲本单混池 MutMap": "WT-Free Single-Bulk MutMap",
     "仅上传突变池，以参考基因组为虚拟 0/0 亲本（适合纯系参考背景）": "Mutant bulk only vs. reference genome as virtual 0/0 parent (isogenic lines)",
@@ -256,18 +383,28 @@
     "下拉映射亲本与突变池，可选挂接 GFF3 注释": "Map WT vs. mutant bulk and auto-attach matched FASTA + GFF3",
     "自动调参与计算": "Auto-Tune & Cross-Validate",
     "精确 PMF 解析显著性阈值，秒级出图与报告": "Exact PMF thresholds + G'-value & ED⁴ consensus in seconds",
+    "精确 PMF 解析显著性阈值，生成图表与报告": "Exact PMF thresholds + charts & interactive report",
+    "近缘品种 (<5% · asm5 推荐)": "Closely Related (<5% · asm5, recommended)",
+    "亚种/远缘 (<10% · asm10)": "Subspecies / Divergent (<10% · asm10)",
+    "高分歧 (<20% · asm20)": "High Divergence (<20% · asm20)",
+    "双基因组序列分歧度预设": "Two-genome sequence divergence preset",
+    "智能自动（大基因组用 WSL2 minimap2，小序列纯 Python）": "Auto (WSL2 minimap2 for large genomes, native Python for small)",
+    "强制 WSL2 minimap2（全基因组高速）": "Force WSL2 minimap2 (fast whole-genome)",
+    "纯 Python 原生引擎（免 WSL2）": "Native Python + NumPy engine (no WSL2 required)",
+    "环境配置详情": "Environment Details",
+    "已带回双基因组对比参数，修改后即可重新运行": "Loaded two-genome comparison settings — adjust and rerun",
     "交互式筛选基因": "Clone & Design Primers",
     "浏览外显子轨道，高亮筛选 HIGH/MODERATE 突变": "Rank HIGH/MODERATE cloned genes and export Sanger/KASP/CAPS primers",
     "最近分析记录": "Recent Analyses",
     "查看全部 →": "View All →",
     "暂无历史任务，点击上方“快速体验”即可一键试跑。":
-      "No jobs yet — click any 1-Click Demo above to try PhenoBSA instantly.",
+      "No jobs yet — click any 1-Click Demo above to try SeqFree instantly.",
     "本地工作台统计": "Local Workspace Summary",
     "累计分析任务": "Total Jobs",
     "已检出候选区间": "Mapped Candidate Regions",
     "高影响候选突变 (HIGH)": "High-Impact Variants (HIGH)",
     "本机已就绪参考基因组": "Local Reference Genomes Ready",
-    "分析引擎版本": "Core Engine Version",
+    "软件版本": "Software Version",
     "打开常用作物参考基因组库（一键下载 / 选用）": "Open 23-Crop Reference Genome Hub",
     "在资源管理器中打开结果总目录": "Open Runs Directory in Explorer",
     "小贴士": "Quick Tips",
@@ -278,7 +415,7 @@
     "查看 →": "Open →",
 
     // Setup 工作台
-    "BSA-seq 分析工作台": "BSA-seq & Comparative Workbench",
+    "SeqFree 分析工作台": "SeqFree Analysis Workbench",
     "按您手头的数据类型选择入口：已有 VCF 可纯 Windows 秒级定位；Raw / Clean Data 可原生体检后一键构建或执行上游流程。":
       "Choose your data stage: run native Windows mapping on VCF in seconds, or execute end-to-end FASTQ pipelines via local WSL2 or HPC scripts.",
     "一键填充：": "Load Demo:",
@@ -301,7 +438,7 @@
     "WT F2 混池 vs 突变体 F2 混池": "WT F2 Bulk vs. Mutant F2 Bulk",
     "快捷场景预设": "Parameter Presets",
     "智能默认（推荐）": "Smart Auto (Recommended)",
-    "v3.0 自动调参 + 精确 PMF": "Auto depth/window + Exact PMF",
+    "智能自动调参 + 精确 PMF": "Auto depth/window + Exact PMF",
     "SNP + INDEL 联合定位": "SNP + INDEL Joint Mapping",
     "纳入小片段插入缺失突变": "Include small insertions & deletions",
     "经典水稻参数 (2Mb/100kb)": "Classic Rice (2 Mb / 100 kb)",
@@ -330,7 +467,7 @@
     "滑窗与绘图中包含 INDEL 变异": "Include INDELs in sliding windows & plots",
     "适合 EMS 以外的物理诱变或可能由小片段缺失导致的移码突变":
       "Recommended for physical mutagenesis or frameshift-causing small deletions",
-    "启用 v3.0 智能自动调参（推荐）": "Enable Smart Auto-Tuning (Recommended)",
+    "启用智能自动调参（推荐）": "Enable Smart Auto-Tuning (Recommended)",
     "多算法 BSA 交叉验证（G'-value · ED⁴）": "Multi-Algorithm BSA Cross-Validation (G'-value · ED⁴)",
     "同步计算 Magwene G' (BH-FDR) 与 Hill ED⁴，输出三算法共识区间与联合三轨对比图":
       "Concurrently computes Magwene G' (BH-FDR) & Hill ED⁴ to output 3/3 consensus intervals and triple-track plots",
@@ -354,7 +491,6 @@
     "sim（传统蒙特卡洛模拟）": "sim (Monte Carlo Simulation)",
     "模拟次数 (-N，仅 sim)": "Replicates (-N, sim only)",
     "静态图导出格式": "Static Plot Format",
-    "PNG 高清位图": "PNG High-Res Raster",
     "SVG 矢量图": "SVG Vector",
     "PDF 出版矢量": "PDF Publication Vector",
     "图像分辨率 DPI": "Image Resolution (DPI)",
@@ -407,6 +543,19 @@
     "包含 INDEL 小片段插入缺失（强烈推荐）": "Include INDELs (Strongly Recommended)",
     "仅保留经典 EMS 诱变碱基替换（G→A / C→T）": "Retain Canonical EMS Transitions Only (G→A / C→T)",
     "开始材料对比分析": "Start Comparative Analysis",
+    "📂 关联本机基因组": "📂 Link Local Genome",
+    "📂 选本机文件": "📂 Select Local File",
+    "📂 更换本机文件": "📂 Change Local File",
+    "📂 补选 GFF3": "📂 Add Local GFF3",
+    "取消关联": "Unlink",
+    "智能自动（≤1 Gb 用 minibwa；玉米等 ≥1 Gb 自动切 bwa 防 OOM）": "Smart Auto (minibwa ≤1 Gb; bwa ≥1 Gb to prevent OOM)",
+    "bwa mem（大基因组推荐：玉米/小麦等内存全程恒定稳定）": "bwa mem (Large Genomes: Constant RSS for Maize/Wheat)",
+    "minibwa（水稻/拟南芥极速；≥1 Gb 易内存增长触发 OOM）": "minibwa (Fast for Rice/Arabidopsis; ≥1 Gb may OOM)",
+    "bwa-mem2（大基因组高速，需 ≥32 GB 内存）": "bwa-mem2 (High-speed for Large Genomes, ≥32 GB RAM)",
+    "⚡ 热重启续跑": "⚡ Hot-Restart / Resume",
+    "⚡ 卡死热重启": "⚡ Hot-Restart",
+    "⚡ 断点续跑": "⚡ Resume",
+    "⚡ 续跑": "⚡ Resume",
 
     // Upstream FASTQ Setup
     "正在检测本机 FASTQ 分析引擎…": "Checking local FASTQ upstream engine…",
@@ -487,6 +636,28 @@
     "终止任务": "Cancel Job",
     "查看结果中心 →": "Open Results →",
     "打开目录": "Open Folder",
+    "📁 结果保存文件夹：": "📁 Results Folder:",
+    "复制路径": "Copy Path",
+    "打开文件夹": "Open Folder",
+    "双基因组序列对比 (基因组 vs 基因组)": "Two-Genome Sequence Compare (Genome vs. Genome)",
+    "基准品种基因组 A (Reference)": "Reference Variety Genome A",
+    "对比品种基因组 B (Query)": "Query Variety Genome B",
+    "上传/选择组装好的 FASTA，或点选基因组库已下载品种": "Upload/pick assembled FASTA, or select a downloaded Genome Hub variety",
+    "上传/选择待比较品种的组装 FASTA，或点选基因组库已下载品种": "Upload/pick query variety FASTA, or select a downloaded Genome Hub variety",
+    "📂 选择本机 FASTA": "📂 Local FASTA",
+    "⬆ 网页上传": "⬆ Upload",
+    "🧬 基因组库选用/下载": "🧬 Genome Hub",
+    "基因组库已就绪品种（点击直接设为基准 A）：": "Ready Genome Hub varieties (click to set as Reference A):",
+    "基因组库已就绪品种（点击直接设为对比 B）：": "Ready Genome Hub varieties (click to set as Query B):",
+    "基因注释 GFF3/GTF：": "Gene Annotation (GFF3/GTF):",
+    "未关联 GFF3（可选 · 挂载后自动注释编码区蛋白变异与表型）": "No GFF3 attached (optional · enables coding-variant & phenotype annotation)",
+    "📂 选择 GFF3/GTF": "📂 Pick GFF3/GTF",
+    "序列分歧度预设：": "Sequence Divergence Preset:",
+    "品种名称：": "Variety Names:",
+    "高级比对选项（最大 InDel 长度 · 最小 MAPQ · 比对引擎）": "Advanced Alignment Options (Max InDel · Min MAPQ · Engine)",
+    "最大单条 InDel (bp)": "Max Single InDel (bp)",
+    "最小比对质量 MAPQ": "Min MAPQ",
+    "比对引擎": "Alignment Engine",
     "准备启动…": "Preparing…",
     "实时执行日志": "Live Execution Log",
     "复制日志": "Copy Log",
@@ -529,6 +700,9 @@
     "1. SNP-index 全基因组定位图": "1. Genome-Wide SNP-index Mapping Plot",
     "点击图片可高清放大预览，或直接下载 200 DPI 论文级原图":
       "Click image for full-resolution preview or download 200 DPI publication figure",
+    "点击图片可高清放大预览，或一键导出 300 DPI / PDF / SVG 投稿级原图":
+      "Click image for HD preview, or export 300 DPI PNG / PDF / SVG publication figures",
+    "水稻 93-11 (RiceRC)": "Rice 93-11 (RiceRC)",
     "⬇ 下载高清原图": "⬇ Download High-Res Figure",
     "切换至可缩放交互图谱 →": "Open Interactive Zoomable Plot →",
     "2. 预测定位区间（显著峰区）": "2. Predicted Mapping Intervals (Significant Peaks)",
@@ -538,6 +712,7 @@
     "3. 优先候选突变基因列表": "3. Prioritized Candidate Mutated Genes",
     "3. 定位区间核心候选突变基因列表": "3. Prioritized Candidate Genes in Mapped Intervals",
     "2. 优先受累突变基因列表（Top 25）": "2. Prioritized Mutated Genes (Top 25)",
+  "2. 全部受累突变基因列表": "2. All mutated genes",
     "已按变异破坏严重度（HIGH → MODERATE）与克隆基因表型匹配度智能排序，可直接一键设计验证引物":
       "Ranked by predicted functional severity (HIGH → MODERATE) and 5-species cloned-gene evidence; click to design primers",
     "查看完整表型总览 →": "Full Phenotype Overview →",
@@ -569,8 +744,59 @@
     "按 SNP 系数从低到高": "SNP-index (Low → High)",
     "按测序深度从高到低": "Depth (High → Low)",
     "按显著性优先 (p99 → p95)": "Significance (p99 → p95)",
+    "« 首页": "« First",
     "← 上一页": "← Prev",
     "下一页 →": "Next →",
+    "末页 »": "Last »",
+    "末页": "Last",
+    "每页": "Per page",
+    "25 条": "25 / page",
+    "50 条": "50 / page",
+    "100 条": "100 / page",
+    "全部状态": "All Verdicts",
+    "⬇ 导出检测总表 (CSV)": "⬇ Export Screening Summary (CSV)",
+    "📍 插入位点表 (CSV)": "📍 Insertion Loci (CSV)",
+    "元件注释表 (CSV)": "Elements Table (CSV)",
+    "绿色 = 无转基因 PASS；琥珀色 = 疑似片段残留 WARNING；红色 = 检出转基因/骨架残留 FAIL":
+      "Green = Transgene-Free PASS; Amber = Suspected Residual WARNING; Red = Transgene/Backbone Detected FAIL",
+    "基于跨界配对与分裂读段聚类定位染色体断点，并自动匹配 GFF3 所在或邻近基因":
+      "Breakpoints localized via discordant/split-read clustering and annotated against host GFF3 genes",
+    "点击任意图表可高清放大预览；右上角「导出与分享」支持一键导出 300 DPI PNG + PDF/SVG 矢量图包":
+      "Click any figure to enlarge; use Export & Share above for 300 DPI PNG + PDF/SVG bundles",
+    "转基因 / T-DNA 覆盖度与深度总览图": "Transgene / T-DNA Coverage & Depth Overview",
+    "残留转基因与骨架元件覆盖热图": "Residual Transgene & Backbone Element Heatmap",
+    "自动选择（推荐 · 优选高速固态盘）": "Auto (Recommended · Fastest SSD)",
+    "WSL2 安装盘：自动优选": "WSL2 Install Drive: Auto",
+    "Clean Data（已去接头，直接比对）": "Clean Data (Trimmed, direct alignment)",
+    "Raw Data（自动执行 fastp 质控）": "Raw Data (Auto fastp QC & trimming)",
+    "按严重程度优先 (HIGH → MOD)": "By Severity (HIGH → MOD)",
+    "按破坏性突变数降序": "By Coding Mutations (Desc)",
+    "按受累突变总数降序": "By Total Variants (Desc)",
+    "按染色体位置升序": "By Genomic Position (Asc)",
+    "基因编号 / 名称": "Gene ID / Name",
+    "染色体区间": "Genomic Interval",
+    "突变统计 (总/HIGH/MOD/纯合)": "Variants (Total/HIGH/MOD/Hom)",
+    "主要变异类型与蛋白变化": "Top Consequence & Protein Change",
+    "基因功能描述 (GFF3)": "Functional Annotation (GFF3)",
+    "快捷操作": "Actions",
+    "全部对比类型": "All Diff Types",
+    "纯合新突变 (0/0→1/1)": "Homozygous Novel (0/0→1/1)",
+    "杂合新突变 (0/0→0/1)": "Heterozygous Novel (0/0→0/1)",
+    "双等位复合杂合 (0/0→1/2)": "Biallelic Compound Het (0/0→1/2)",
+    "杂合转纯合 (0/1→1/1)": "Het to Hom (0/1→1/1)",
+    "多等位切换": "Multi-Allelic Switch",
+    "野生型独有 (1/1→0/0)": "WT-Only (1/1→0/0)",
+    "仅 SNP": "SNP Only",
+    "仅 INDEL": "INDEL Only",
+    "野生型 (GT / DP)": "Wild-Type (GT / DP)",
+    "待测材料 (GT / DP / AF)": "Sample (GT / DP / AF)",
+    "对比类型": "Diff Type",
+    "变异效应": "Consequence",
+    "差异位点总数": "Total Diff Variants",
+    "含 HIGH/MOD 基因": "HIGH/MOD Genes",
+    "当前任务的基因编号未命中内置克隆基因与同源表型库": "No Gene IDs Matched Built-In Cloned-Gene & Ortholog Phenotype KB",
+    "基因克隆功能数据库管理（5 物种克隆表型库 · 16 作物离线蛋白同源 · 在线同步）":
+      "Cloned-Gene & Multi-Crop Annotation KB (5-Species Cloned · 16-Crop Protein/Ortholog · Sync)",
 
     // Multi-Method
     "SNP-index / ΔSNP-index 检出区": "SNP-index / ΔSNP-index Regions",
@@ -607,6 +833,10 @@
     "点击任意农艺表型大类卡片，即可联动筛选下方详细变异表型-基因相关性列表":
       "Click any trait category card to cross-filter the variant–phenotype correlation table below",
     "重点高优先验证靶点（Top S / A 级已克隆基因）": "Top Prioritized Cloned Targets (Tier S / A)",
+    "📦 一键导出 SCI 投稿图包 (.zip)": "📦 Export SCI Submission Bundle (.zip)",
+    "300 DPI PNG + PDF/SVG 矢量图 + 附表 + Methods 模板": "300 DPI PNG + Vector PDF/SVG + Tables + Methods Template",
+    "📂 更改默认结果目录": "📂 Change Default Runs Directory",
+    "恢复默认": "Reset Default",
     "详细变异表型-基因相关性列表": "Detailed Variant–Phenotype–Gene Correlation List",
     "⬇ 导出当前筛选列表 (Excel CSV)": "⬇ Export Filtered List (CSV)",
     "全部等级": "All Tiers",
@@ -653,6 +883,11 @@
     "提取序列并设计引物": "Extract Sequence & Design Primers",
     "侧翼参考序列视图": "Flanking Reference Sequence View",
     "1. Sanger 测序验证 PCR 引物对（Top 3）": "1. Sanger Sequencing PCR Primer Pairs (Top 3)",
+    "1. Sanger 测序验证 PCR 引物对（推荐首选 · Top 3）": "1. Sanger Sequencing PCR Primer Pairs (Recommended · Top 3)",
+    "推荐首选 · 少量单株直接测序": "Recommended · Direct Sanger sequencing",
+    "直接扩增目标区间送一代测序，SNP 与 INDEL 通用；突变点距引物 ≥ 45 bp": "Amplify target locus for direct Sanger sequencing (SNPs & INDELs); ≥ 45 bp from variant",
+    "🧬 大群体分型标记（KASP / CAPS / dCAPS）": "🧬 Large-Population Genotyping Markers (KASP / CAPS / dCAPS)",
+    "仅筛选几百～上千株大群体/分子育种时按需展开": "Optional · Expand for high-throughput F2 screening or breeding",
     "2. KASP 荧光分型引物套装": "2. KASP Competitive Allele-Specific Primers",
     "FAM / HEX 通用接头": "FAM / HEX Universal Tails",
     "3. CAPS 限制性内切酶切位点扫描": "3. CAPS Restriction Enzyme Site Scan",
@@ -677,7 +912,7 @@
     "在资源管理器中查看全部结果": "Open All Runs in Explorer",
 
     // Genome Hub Modal
-    "常用作物参考基因组与注释库（MutMap / BSA-seq 专用）": "Crop Reference Genome & GFF3 Hub (23 Official Assemblies)",
+    "常用作物参考基因组与注释库（23 套官方参考库）": "Crop Reference Genome & GFF3 Hub (23 Official Assemblies)",
     "内置水稻、玉米、小麦、大豆、番茄、油菜、棉花、花生、黄瓜、马铃薯、拟南芥等 23 套官方配对参考库（FASTA 与 GFF3 染色体命名严格一致），支持工作台内一键下载自动解压，或一键填入当前分析页。":
       "23 curated paired reference assemblies (Rice, Maize, Wheat, Soybean, Tomato, Rapeseed, Cotton, Peanut, Cucumber, Potato, Arabidopsis, etc.) with matching FASTA/GFF3 chromosome IDs — 1-click download & mount.",
     "本地保存目录：": "Local Storage Directory:",
@@ -770,6 +1005,152 @@
     "按窗口均值从低到高": "Window index (low to high)",
     "＋ 切换/下载其他作物…": "+ Switch / Download Crop…",
     "📂 选本机 FASTA/GFF3": "📂 Local FASTA/GFF3",
+    "测序策略（全基因组 WGS / 外显子捕获 Exome）": "Sequencing Strategy (WGS / Exome Capture)",
+    "全基因组重测序 (WGS)": "Whole-Genome Resequencing (WGS)",
+    "外显子捕获 (Exome / WES)": "Exome / Target Capture (WES)",
+    "外显子捕获模式保留全基因组高精度比对（避免捕获探针错配漏检），并在 bcftools 变异检测阶段自动限定在靶区 BED 区间内执行，速度提升 5–20 倍且大幅过滤非靶区噪音。":
+      "Exome mode keeps full-genome alignment accuracy and restricts bcftools variant calling to target BED regions (5–20x faster with lower background noise).",
+    "PNG 高清位图 (300 DPI)": "PNG High-Res (300 DPI)",
+    "PNG 高清位图": "PNG High-Res",
+    "位点统计": "Site Stats",
+    "复制当前日志": "Copy Logs",
+    "PDF 矢量": "PDF Vector",
+    "SVG 矢量": "SVG Vector",
+    "双基因组对比": "Two-Genome Diff",
+    "材料对比": "Sample Compare",
+    "大豆 Williams 82 最新 T2T 无缺口高质量参考基因组（Wm82.a6.v1，20 条端粒到端粒染色体，Glyma 编号），支持直连 SoyBase 克隆基因库。":
+      "Soybean Williams 82 T2T gap-free reference genome (Wm82.a6.v1, 20 telomere-to-telomere chromosomes, Glyma IDs); links directly to SoyBase.",
+    "纳入小片段 InDel 定位": "Include small InDels in mapping",
+    "默认质控 DP≥5 / QUAL≥20 / AF≥0.20（如需自定义请进专业调参）": "Default QC: DP≥5 / QUAL≥20 / AF≥0.20 (customize in Advanced Workbench)",
+    "智能自动（大基因组用本机/WSL2 minimap2，小序列纯 Python）": "Auto (local/WSL2 minimap2 for large genomes, native Python for small)",
+    "更多防误报选项（PCR 去重 · 宿主屏蔽窗口 · 专业调参）": "More anti-false-positive options (PCR dedup · host mask · Advanced)",
+    "FASTQ 比对后 PCR 去重": "Deduplicate PCR reads after FASTQ alignment",
+    "宿主屏蔽外扩 (bp)": "Host mask padding (bp)",
+    "内源排除阈值": "Endogenous exclusion ratio",
+    "🧬 双基因组对比（前往首页） →": "🧬 Two-Genome Compare (Home) →",
+    "暂无历史任务，可点击右上角「试用内置示例」快速体验。": "No jobs yet. Click 'Try Demo' in the top right to start.",
+    "原生支持 MutMap / MutMap+，多样本抽列、三算法验证与引物设计": "Native MutMap / MutMap+ with multi-sample column picking, 3-method validation, and primer design",
+    "打开结果总目录": "Open Results Folder",
+    "按数据类型选择入口：已有 VCF 可直接本机分析；Raw / Clean Data 可先做文件体检，再生成脚本或直接运行上游流程。": "Choose by input type: analyze VCFs locally, or inspect Raw / Clean FASTQs before generating scripts or running upstream alignment.",
+    "体检 R1/R2": "Inspect R1/R2",
+    "本机直接运行上游流程": "Run Upstream Locally",
+    "需本机就绪生信工具链（Windows WSL2 / macOS 本机）后解锁": "Requires local bioinformatics tools (Windows WSL2 / macOS native)",
+    "按 Step 1 → Step 2 → Step 3 完成配置，右侧清单全部就绪即可启动。": "Configure Step 1 → Step 2 → Step 3, then launch when the checklist is ready.",
+    "选择分析场景：定位克隆、转基因检测、材料变异对比或双基因组比对": "Choose a workflow: gene cloning, transgene screening, variant comparison, or two-genome alignment",
+    "大体积 FASTQ 请直接点击按钮原位挂载（不复制文件）": "Mount large FASTQ files in place via the buttons below (no copying)",
+    "互换基准品种 A 与对比品种 B": "Swap Reference A and Query B",
+    "对调野生型与突变体样本列": "Swap wild-type and mutant columns",
+    "可多选双端 R1+R2 FASTQ（自动配对）或 BAM/SAM": "Multi-select paired R1+R2 FASTQ (auto-paired) or BAM/SAM",
+    "▶ 运行 4 株水稻转基因示例": "▶ Run 4-Line Rice Transgene Demo",
+    "⚡ Clean Data 直连（跳过 fastp）": "⚡ Clean Data Direct (skip fastp)",
+    "已就绪参考基因组（点击自动填入 FASTA + GFF3）：": "Ready reference genomes (click to fill FASTA + GFF3):",
+    "同时启用内置 46 种植物转基因元件库（含 T-DNA、TKC2/RUBY、常用标签及载体骨架；未传载体也可直接筛查）": "Also enable the built-in 46-element plant transgene panel (T-DNA, TKC2/RUBY, common tags & backbones; works without a vector FASTA)",
+    "同时启用内置 46 种植物转基因元件库（含 T-DNA、TKC2/RUBY、常用标签及载体骨架）": "Also enable the built-in 46-element plant transgene panel (T-DNA, TKC2/RUBY, common tags & backbones)",
+    "✨ 自动配置本机分析环境": "✨ Auto-Setup Local Environment",
+    "按分析场景或数据阶段直接进入，全部计算均在本地完成": "Jump straight to a workflow or data stage; all computation runs locally",
+    "打开作物参考基因组库（下载 / 选用）": "Open Crop Reference Genome Hub (download / select)",
+    "加载示例：": "Load demo:",
+    "已有 .vcf / .vcf.gz？可直接在本地运行多算法定位与引物设计。": "Already have a .vcf / .vcf.gz? Run multi-method mapping and primer design locally.",
+    "互换样本列": "Swap sample columns",
+    "互换对照与待测材料": "Swap control and target samples",
+    "生成独立交互缩放图谱（interactive_viewer.html）": "Generate standalone interactive viewer (interactive_viewer.html)",
+    "支持自动配置本机分析环境（免命令行、默认避开 C 盘），或生成 Linux 服务器运行脚本。": "Auto-setup local environment (no CLI, avoids system drive C: by default) or generate Linux server scripts.",
+    "📦 导出 SCI 投稿图包 (.zip)": "📦 Export SCI Figure Bundle (.zip)",
+    "Clean Data 直连": "Clean Data Direct",
+    "Clean Data 直连模式": "Clean Data Direct Mode",
+    "打开全部结果目录": "Open All Results Folder",
+    "载入 4 株系转基因残留标准示例": "Load 4-Line Transgene Demo",
+    "+ 手动添加株系行": "+ Add Line Row",
+    "+ 手动添加空株系": "+ Add Blank Line",
+    "+ 添加靶点 / PAM": "+ Add Target / PAM",
+    "Raw FASTQ（自动 fastp 去接头质控）": "Raw FASTQ (auto fastp QC)",
+    "⚡ Clean FASTQ（已去接头，直接比对）": "⚡ Clean FASTQ (trimmed, direct align)",
+    "内置 46 种元件库（含 TKC2 / 常用标签）+ 宿主内源防误报与高级阈值调参": "Built-in 46-element panel (TKC2 / common tags), host masking, and threshold tuning",
+    "品种/突变体 vs 野生型对比，支持 CRISPR 基因编辑多靶点 / PAM 自动验证": "Cultivar/mutant vs. WT comparison with optional CRISPR multi-target / PAM verification",
+    "导入到靶点列表": "Import to Target List",
+    "开始转基因残留检测": "Run Transgene Screening",
+    "批量选择测序文件（自动配对）": "Batch Select Sequencing Files (Auto-pair)",
+    "暂停自动配置": "Pause Auto-Setup",
+    "材料对比与编辑靶点": "Variant Compare & Edit Targets",
+    "查看/下载内置元件库 (46)": "View / Download Built-in Panel (46)",
+    "查看全部历史记录 →": "View All History →",
+    "查看内置元件库 (46)": "View Built-in Panel (46)",
+    "浏览载体": "Browse Vector",
+    "直比两套参考基因组 FASTA（自动展开高级分歧度与 SV/InDel 参数区）": "Compare two assembled FASTAs directly (opens divergence and SV/InDel controls)",
+    "确认热重启": "Confirm Restart",
+    "继续当前运行": "Keep Running",
+    "转基因残留与插入位点": "Transgene & Insertion Loci",
+    "转基因残留检测": "Transgene Screening",
+    "选择 BED": "Choose BED",
+    "📋 批量粘贴多靶点": "📋 Paste Multiple Targets",
+    "🧬 基因组库选用 / 下载": "🧬 Select / Download from Hub",
+    "检测到 Windows 未开启虚拟内存页面文件（0.0 GB），大基因组比对易被系统强制终止。": "Windows pagefile is disabled (0.0 GB); large alignments may be terminated by the OS.",
+    "开启页面文件（需授权）": "Enable Pagefile (UAC)",
+    "重启电脑生效": "Restart to Apply",
+    "Windows 运行环境与内存体检": "Windows Environment & Memory Check",
+    "保存文档后重启电脑": "Save Docs & Restart",
+    "暂不处理": "Not Now",
+      "📂 选本机 FASTA": "📂 Local FASTA",
+      "+ 添加自定义序列": "+ Add Custom Sequence",
+      "重新检测": "Re-check",
+      "🔄 重启并直接进入 UEFI / BIOS 设置": "🔄 Restart into UEFI / BIOS Settings",
+      "✓ 我已开启，重新检测并继续配置": "✓ Enabled — Re-check & Continue",
+      "更改保存目录": "Change Save Folder",
+      "打开 VCF 库": "Open VCF Library",
+      "run_upstream_bsa.sh（主流水线）": "run_upstream_bsa.sh (Main Pipeline)",
+      "setup_bioenv.sh（环境一键装机）": "setup_bioenv.sh (One-Click Env Setup)",
+      "刷新": "Refresh",
+      "+ 新建": "+ New",
+      "热重启": "Hot Restart",
+      "刷新状态": "Refresh Status",
+      "自动滚动": "Auto-scroll",
+      "株型/矮化": "Plant Arch / Dwarf",
+      "穗型/粒型": "Panicle / Grain",
+      "叶色/叶绿素": "Leaf / Chlorophyll",
+      "育性/抽穗": "Fertility / Heading",
+      "抗逆/抗病": "Stress / Disease",
+      "⬇ 导出当前筛选 (CSV)": "⬇ Export Filtered (CSV)",
+      "全部基因": "All Genes",
+      "破坏性+错义 (HIGH/MOD)": "HIGH + MODERATE",
+      "仅 LOW": "LOW Only",
+      "⚙ 导入当前作物的自定义克隆基因表 (CSV/TSV)": "⚙ Import Custom Cloned Genes (CSV/TSV)",
+      "▶ 1 秒体验水稻克隆基因型-表型示范 (sd1 / GS3 / GW2 / Wx)": "▶ 1-Sec Rice Cloned Gene Demo (sd1 / GS3 / GW2 / Wx)",
+      "⚡ 批量设计 Top 5 引物合成单": "⚡ Batch Design Top 5 Primers",
+      "清理缓存": "Clear Cache",
+      "取消": "Cancel",
+      "确认删除": "Confirm Delete",
+      "上游标准化脚本包已生成（纯 LF 换行符，可直接 Linux / WSL2 运行）": "Standardized Upstream Script Bundle Ready (LF, Linux / WSL2 Compatible)",
+      "1. 宿主参考基因组与 GFF3 注释": "1. Host Reference Genome & GFF3 Annotation",
+      "2. 待检株系数据与可选野生型对照": "2. Test Lines & Optional Wild-Type Control",
+      "3. 外源载体骨架、自定义序列与内置 46 元件库": "3. Vector Backbone, Custom Sequences & Built-in 46-Element Panel",
+      "4. 高级比对与宿主防误报阈值": "4. Advanced Alignment & Host False-Positive Thresholds",
+      "分析队列": "Analysis Queue",
+      "存在突变的受累基因总表": "Affected Genes Summary",
+      "全部差异突变位点明细表": "All Differential Variant Sites",
+      "SNP 碱基替换谱与 EMS 诱变特征": "SNP Substitution Spectrum & EMS Signature",
+      "变异功能后果 Top 分布": "Top Variant Consequence Distribution",
+      "按染色体差异突变与受累基因统计表": "Differential Variants & Affected Genes by Chromosome",
+      "暂无 SNP 系数位点数据": "No SNP-index site data available",
+      "本次任务未包含多算法交叉验证结果": "Multi-algorithm cross-validation not included in this run",
+      "当前任务的基因编号未命中内置五物种克隆基因库": "No gene IDs matched the built-in 5-species cloned gene KB",
+      "候选变异验证引物与分子标记设计（Sanger · KASP · CAPS · dCAPS）": "Validation Primer & Marker Design (Sanger · KASP · CAPS · dCAPS)",
+      "4. dCAPS 1-bp 错配酶切引物方案": "4. dCAPS 1-bp Mismatch Primer Design",
+      "开发单位与反馈联系": "Developer & Contact",
+      "热重启当前任务？": "Hot-Restart Current Job?",
+      "删除任务": "Delete Job",
+      "📂 选本机 GFF3": "📂 Local GFF3",
+      "基因注释 GFF3/GTF（必填）：": "GFF3/GTF Annotation (Required):",
+      "基因注释 GFF3/GTF（必填，用于标注插入基因）": "GFF3/GTF Annotation (Required, for insertion-site genes)",
+      "GFF3 / GTF 基因注释（必需）": "GFF3 / GTF Gene Annotation (Required)",
+      "一键按推荐调整 WSL2 内存": "Apply Recommended WSL2 Memory",
+      "内置纯 Python 基因功能注释（必填 · FASTA + GFF3）": "Built-in Pure-Python Gene Annotation (Required · FASTA + GFF3)",
+      "未配置 · 请同时指定参考基因组 FASTA 与 GFF3 注释": "Not configured · Select both Reference FASTA and GFF3",
+      "参考基因组与 GFF3 注释（必填）": "Reference FASTA & GFF3 (Required)",
+      "下游 MutMap 滑窗定位纳入小片段 INDEL": "Include short INDELs in downstream MutMap sliding window",
+      "转基因比对临时工作盘（BAM / 排序缓存盘符）": "Transgene Alignment Scratch Drive (BAM / Sort Temp)",
+      "默认自动优选高速数据盘存放比对缓存，与「新建分析」工作盘实时同步": "Auto-selects the roomiest high-speed data drive; synced with New Analysis",
+      "4. 基因编辑靶点 / PAM 验证": "4. Gene-Editing Target / PAM Verification",
+      "3. 基因编辑靶点 / PAM 验证": "3. Gene-Editing Target / PAM Verification",
   };
 
   const PLACEHOLDER_EN = {
@@ -800,7 +1181,7 @@
     "选择样本 2 的 R1 (.fq.gz / .fastq.gz)": "Select Sample 2 R1 (.fq.gz / .fastq.gz)",
     "选择样本 2 的 R2 (.fq.gz / .fastq.gz)": "Select Sample 2 R2 (.fq.gz / .fastq.gz)",
     "推荐 512M（运行时自动按可用内存防爆）": "Recommended 512M (auto OOM-capped at runtime)",
-    "留空默认 ./data/文件名，可填如 /data/bsa/raw": "Default ./data/<file>, or e.g., /data/bsa/raw",
+    "留空默认 ./data/文件名，可填如 /data/seqfree/raw": "Default ./data/<file>, or e.g., /data/seqfree/raw",
     "上游任务名称（可选，如 rice_ems_rawdata）": "Upstream job name (optional, e.g., rice_ems_clean)",
     "搜索基因编号、名称、功能描述、氨基酸变化…": "Search gene ID, symbol, function, HGVS…",
     "搜索位置、基因、效应、HGVS…": "Search position, gene, effect, HGVS…",
@@ -816,6 +1197,36 @@
     "如 小麦克隆库 / 油菜功能基因表": "e.g., Wheat Cloned Genes / Lab KB",
     "选择本地 .csv / .tsv 文件…": "Select local .csv / .tsv file…",
     "搜索染色体、位置…": "Search chrom, position…",
+    "靶点名\t20bp_sgRNA\t编辑器(cas9/cbe/abe/pe)\tPAM(NGG)\tPE预期编辑(可选)":
+      "TargetName\t20bp_sgRNA\tEditor(cas9/cbe/abe/pe)\tPAM(NGG)\tExpectedEdit(optional)",
+    "选择本机参考基因组 FASTA (.fa / .fasta)": "Select local reference FASTA (.fa / .fasta)",
+    "可选 .gff3/.gtf": "Optional .gff3/.gtf",
+    "可选载体质粒 FASTA (如 pYLCRISPR)": "Optional vector FASTA (e.g., pYLCRISPR)",
+    "可选 WT 对照文件 (.bam / .vcf)": "Optional WT control (.bam / .sam / .vcf)",
+    "株系名 (如 Line_T1_01)": "Line name (e.g., Line_T1_01)",
+    "选择 .fq.gz (双端) 或 .bam / .sam / .vcf": "Select .fq.gz (paired) or .bam / .sam / .vcf",
+    "留空自动从 GFF3 提取外显子 ±200 bp": "Leave blank to auto-extract GFF3 exons ±200 bp",
+    "留空自动按「材料名 + 对照/参考名」命名（如 M12_vs_WT.NIP.vcf.gz）":
+      "Leave blank to auto-name as <Sample>_vs_<WT>.<Ref>.vcf.gz",
+    "点选上方参考库自动填入，或浏览本地 .fa / .fasta 文件…": "Click a reference above to auto-fill, or browse for a local .fa / .fasta file…",
+    "点选上方参考库自动填入，或浏览本地 .gff3 / .gtf 文件…": "Click a reference above to auto-fill, or browse for a local .gff3 / .gtf file…",
+    "输入目标基因 ID、符号或表型关键词（支持全量搜索，如 SE5 / LOC_Os / dwarf）…":
+      "Search gene ID, symbol, ortholog or trait (full dataset, e.g. SE5 / LOC_Os / dwarf)…",
+    "筛选株系名、宿主基因、染色体或外源元件…": "Filter sample, host gene, chrom, or element…",
+    "基准品种 A 名称": "Reference Genome A name",
+    "对比品种 B 名称": "Query Genome B name",
+    "选择本机参考基因组 .fa/.fasta(.gz)": "Select local reference FASTA (.fa/.fasta/.gz)",
+    "必填 .gff3/.gtf": "Required .gff3/.gtf",
+    "可选载体质粒 .fasta / .fa / .gb / .gbk (如 pHEE401E.gb)": "Optional vector plasmid .fasta / .fa / .gb / .gbk (e.g. pHEE401E.gb)",
+    "如 M12_dwarf（留空自动）": "e.g. M12_dwarf (auto if blank)",
+    "可选：挂载 .gff3 / .gtf 文件用于插入位点基因注释…": "Optional: attach .gff3 / .gtf for insertion-site gene annotation…",
+    "可选：用于扣除背景假阳性": "Optional: subtract WT background false positives",
+    "可选 WT_R1.fq.gz": "Optional WT_R1.fq.gz",
+    "可选 WT_R2.fq.gz": "Optional WT_R2.fq.gz",
+    "如 pHEE401E.gb 或自定义载体 FASTA…": "e.g. pHEE401E.gb or custom vector FASTA…",
+    "必填：如 D:\\genome\\genes.gff3（选参考库自动填入）": "Required: e.g., D:\\genome\\NIP_MSU7.gff3 (auto-filled from Hub)",
+    "点选上方参考库自动填入，或浏览本地 .gff3 / .gtf 文件（必填）…": "Click a reference above to auto-fill, or browse for local .gff3 / .gtf (required)…",
+    "任务名称（可选，留空自动按株系数命名）": "Job name (optional; auto-named by line count)",
   };
 
   /* ==================== 动态片段正则英译兜底（覆盖动态渲染的表/胶囊/提示） ==================== */
@@ -824,6 +1235,8 @@
     [/^共\s*([\d,]+)\s*条(?:匹配)?(?:记录|位点|基因)?$/, "$1 matches"],
     [/^耗时[：:]\s*(.+)$/, "Elapsed: $1"],
     [/^耗时\s*([\d.]+)\s*秒$/, "Runtime $1 s"],
+    [/^(\d+(?:\.\d+)?)\s*秒$/, "$1 s"],
+    [/^([A-Z]:)\s*剩\s*([0-9.]+)\s*([TG]B?)$/i, "$1 $2$3 free"],
     [/^宽度\s*$/, "Span "],
     [/^峰值\s*$/, "Peak "],
     [/^位点数\s*$/, "Sites "],
@@ -879,25 +1292,33 @@
     [/^未命中内置克隆库（可在表型页查看或导入自定义库）$/, "Not in built-in cloned-gene KB (import custom CSV in Phenotype tab)"],
     [/^未命中内置克隆库$/, "Not in built-in KB"],
     [/^当前已导入自定义条目[：:]\s*(\d+)\s*条$/, "Custom imported entries: $1"],
+    [/不到\s*1\s*秒/g, "<1 s"],
+    [/(\d+)\s*小时\s*(\d+)\s*分/g, "$1h $2m"],
+    [/(\d+)\s*分\s*(\d+)\s*秒/g, "$1m $2s"],
+    [/(\d+)\s*秒/g, "$1s"],
   ];
 
   // UI text only. Never write localized strings to input values, studies or result files.
-  const catalog = window.PhenoCatalog;
-  Object.assign(HTML_ID_EN, catalog.rich);
+  const catalog = window.PhenoCatalog && typeof window.PhenoCatalog === "object"
+    ? window.PhenoCatalog
+    : { labels: {}, templates: [], rich: {}, script: [] };
+  if (catalog.rich && typeof catalog.rich === "object") {
+    Object.assign(HTML_ID_EN, catalog.rich);
+  }
   delete HTML_ID_EN["up-card1-desc"];
   delete HTML_ID_EN["up-fastp-desc"];
   const exact = new Map();
   const paired = new Map(), reverse = new Map();
   const cjk = /[\u3400-\u9fff]/;
   const norm = value => value.trim().replace(/\s+/g, " ");
-  for (const group of [SPECIES_EN, TRAIT_EN, EXACT_TEXT_EN, PLACEHOLDER_EN, catalog.labels]) {
+  for (const group of [SPECIES_EN, TRAIT_EN, EXACT_TEXT_EN, PLACEHOLDER_EN, catalog.labels || {}]) {
     for (const [zh, en] of Object.entries(group)) {
       if (cjk.test(zh)) exact.set(norm(zh), en);
     }
   }
   // Match complete message templates with a linear scan for literal separators.
   // No regular expressions assembled from sample names or from input files.
-  const patterns = catalog.templates.map(([source, target]) => {
+  const patterns = (Array.isArray(catalog.templates) ? catalog.templates : []).map(([source, target]) => {
     const parts = source.split("⁂");
     const key = parts.reduce((a,b) => a.length >= b.length ? a : b, "");
     return {parts, key, target, size:source.length - parts.length};
@@ -1016,7 +1437,7 @@
     // Only translate comments and the program's status messages in the display copy.
     return raw.split("\n").map(line=>{
       if (!cjk.test(line) || !/^\s*#|(?:echo|printf) "/.test(line)) return line;
-      for (const [zh,en] of catalog.script) if (line.includes(zh)) line=line.replaceAll(zh,()=>en);
+      for (const [zh,en] of (Array.isArray(catalog.script) ? catalog.script : [])) if (line.includes(zh)) line=line.replaceAll(zh,()=>en);
       return line;
     }).join("\n");
   }
@@ -1055,7 +1476,7 @@
   function applyDom(lang) {
     if (!document.body) return;
     document.documentElement.lang=lang==="en"?"en":"zh-CN";
-    document.title=lang==="en"?"PhenoBSA · Genetic mapping and variant analysis":"PhenoBSA · 基因定位与变异分析工作台";
+    document.title=lang==="en"?"SeqFree · Code-Free Desktop Workbench for Routine Plant Resequencing":"SeqFree · 零代码植物常规重测序桌面工作台";
     for (const b of document.querySelectorAll("#btn-lang-toggle,.dialog-language")) {
       const label=b.querySelector(".lang-toggle-label")||b;
       label.textContent=lang==="en"?"ZH":"EN";
@@ -1095,8 +1516,11 @@
     if (!["zh","en"].includes(lang) || currentLang===lang) return;
     currentLang=lang;
     try { localStorage.setItem(STORAGE_KEY,lang); } catch {}
+    const csrfTok=document.querySelector('meta[name="phenobsa-token"]')?.content||"";
+    const reqHdrs={"Content-Type":"application/json"};
+    if (csrfTok) reqHdrs["X-PhenoBSA-Token"]=csrfTok;
     preferenceWrite=preferenceWrite.then(()=>fetch("/api/settings/ui-language",{
-      method:"POST",headers:{"Content-Type":"application/json"},
+      method:"POST",headers:reqHdrs,
       body:JSON.stringify({language:lang}),keepalive:true
     })).then(r=>{if(!r.ok) throw new Error(String(r.status));})
       .catch(()=>console.warn("Could not save the package language. Browser preference retained."));
@@ -1141,7 +1565,10 @@
   };
   window.t = t;
 
-  document.addEventListener("DOMContentLoaded", () => {
+  let booted = false;
+  function bootI18n() {
+    if (booted) return;
+    booted = true;
     document.querySelectorAll(".dialog-language").forEach(el=>el.addEventListener("click",toggleLang));
     const btn = document.getElementById("btn-lang-toggle");
     if (btn) {
@@ -1149,5 +1576,10 @@
     }
     applyDom(currentLang);
     startObserver();
-  });
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootI18n, { once: true });
+  } else {
+    bootI18n();
+  }
 })();

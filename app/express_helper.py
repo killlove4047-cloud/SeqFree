@@ -14,7 +14,7 @@ import os
 import re
 from typing import Any, Optional
 
-from app.genome_hub import GenomeHubManager
+from app.genome_hub import GenomeHubManager, guess_sibling_annotation
 from app.upstream_pipeline import _scan_single_fastq
 from app.vcf_utils import inspect_vcf
 
@@ -22,6 +22,7 @@ _VCF_EXTS = (".vcf.gz", ".vcf.bgz", ".vcf")
 _GFF_EXTS = (".gff3.gz", ".gff.gz", ".gtf.gz", ".gff3", ".gff", ".gtf")
 _FASTA_EXTS = (".fasta.gz", ".fa.gz", ".fna.gz", ".fasta", ".fa", ".fna")
 _FASTQ_EXTS = (".fastq.gz", ".fq.gz", ".fastq", ".fq")
+_BAM_EXTS = (".bam",)
 
 # 野生型 / 亲本样本名常见关键词（权重越高越可能是野生型对照）
 _WT_PATTERNS: list[tuple[re.Pattern[str], int]] = [
@@ -40,7 +41,7 @@ _MUT_PATTERNS: list[tuple[re.Pattern[str], int]] = [
 
 _BULK_HINT_RE = re.compile(r"(bulk|pool|f2[_\-]?wt|wt[_\-]?pool|wt[_\-]?bulk|high[_\-]?pool|low[_\-]?pool)", re.I)
 _CLEAN_HINT_RE = re.compile(r"(clean|trimmed|trim|filtered|qc_pass|dedup)", re.I)
-_RAW_HINT_RE = re.compile(r"(?:^|[_\-.])raw(?:$|[_\-.])", re.I)
+_RAW_HINT_RE = re.compile(r"(?:^|[\s_\-.])raw(?:data)?(?:$|[\s_\-.])", re.I)
 _FQ_PAIR_PATTERNS = (
     # 兼容所有国内/国际测序公司双端命名：
     # SC247_1_clean.fq.gz / Sample_R1_001.fastq.gz / Sample_1.clean.fq.gz / mutmap_cultivar.1.fastq.gz / WT_clean_R1.fq.gz
@@ -120,7 +121,7 @@ def _list_ready_local_genomes(genome_hub: Optional[GenomeHubManager]) -> list[di
 
 
 def classify_attachment_role(filename_or_path: str) -> str:
-    """根据扩展名识别附件角色：vcf / gff / fasta / fastq / other。"""
+    """根据扩展名识别附件角色：vcf / gff / fasta / fastq / bam / other。"""
     low = os.path.basename(filename_or_path or "").strip().lower()
     if any(low.endswith(ext) for ext in _VCF_EXTS):
         return "vcf"
@@ -130,6 +131,8 @@ def classify_attachment_role(filename_or_path: str) -> str:
         return "fasta"
     if any(low.endswith(ext) for ext in _FASTQ_EXTS):
         return "fastq"
+    if any(low.endswith(ext) for ext in _BAM_EXTS):
+        return "bam"
     return "other"
 
 
@@ -235,37 +238,23 @@ def auto_match_local_genome(
     if genome_hub is not None:
         try:
             status = genome_hub.list_genomes()
-            best_item: Optional[dict[str, Any]] = None
-            best_score = 0
+            candidates = []
             for g in status.get("genomes") or []:
                 fa = g.get("fasta_path")
                 gff = g.get("gff_path")
                 if not (g.get("is_ready") or g.get("ready")) or not fa or not os.path.isfile(fa):
                     continue
-                # 优先检查实际 FASTA/.fai 中的染色体名交集
-                fa_contigs = _peek_fasta_contigs(fa)
-                overlap = len(vcf_set & fa_contigs) if fa_contigs else 0
-                if overlap == 0 and g.get("chrom_style"):
-                    # 按官方染色体风格兜底启发式匹配（例如 Chr1..Chr12 匹配 NIP_MSU7，chr01..chr12 匹配 IRGSP1.0）
-                    style = str(g.get("chrom_style") or "")
-                    if "Chr1" in style and any(re.match(r"^Chr\d+$", c) for c in vcf_set):
-                        overlap = 1
-                    elif "chr01" in style and any(re.match(r"^chr0\d$", c) for c in vcf_set):
-                        overlap = 1
-                if overlap > 0:
-                    sc = overlap * 10 + (5 if (gff and os.path.isfile(gff)) else 0)
-                    if sc > best_score:
-                        best_score = sc
-                        best_item = {
-                            "id": g["id"],
-                            "name": g["name"],
-                            "species": g.get("species", ""),
-                            "ref_path": fa,
-                            "gff_path": gff if (gff and os.path.isfile(gff)) else None,
-                            "matched_chroms": overlap,
-                        }
-            if best_item:
-                return best_item
+                # An incomplete peek is not evidence. Avoid guessing by naming convention.
+                fa_contigs = _peek_fasta_contigs(fa, max_headers=100000)
+                if not vcf_set.issubset(fa_contigs):
+                    continue
+                candidates.append({"id": g["id"], "name": g["name"], "species": g.get("species", ""),
+                                   "ref_path": fa, "gff_path": gff if gff and os.path.isfile(gff) else None,
+                                   "matched_chroms": len(vcf_set), "match_basis": "contig_names_only_unverified"})
+            if len(candidates) == 1:
+                return candidates[0]
+            if len(candidates) > 1:
+                return None  # user must choose assembly; reference validation follows before analysis
         except Exception:
             pass
 
@@ -286,6 +275,33 @@ def auto_match_local_genome(
     return None
 
 
+
+def auto_attach_sibling_annotations(paths: list[str]) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    """若附件中只有一个 FASTA 且未显式提供注释，自动关联同目录同名前缀 GFF3/GTF。
+
+    返回：扩展后的路径、自动关联的注释路径、需要用户确认的注释建议。
+    """
+    clean = list(paths or [])
+    seen = {os.path.normcase(os.path.abspath(p)) for p in clean if p}
+    fasta_paths = [p for p in clean if classify_attachment_role(p) == "fasta"]
+    gff_paths = [p for p in clean if classify_attachment_role(p) == "gff"]
+    auto_paths: list[str] = []
+    suggestions: list[dict[str, Any]] = []
+    if gff_paths or len(fasta_paths) != 1:
+        return clean, auto_paths, suggestions
+
+    guess = guess_sibling_annotation(fasta_paths[0])
+    if guess.get("matched") and guess.get("gff_path"):
+        candidate = guess["gff_path"]
+        key = os.path.normcase(os.path.abspath(candidate))
+        if key not in seen:
+            clean.append(candidate)
+            auto_paths.append(candidate)
+    elif guess.get("suggested_path") or guess.get("ambiguous"):
+        suggestions.append(guess)
+    return clean, auto_paths, suggestions
+
+
 def analyze_express_attachments(
     paths: list[str],
     intent: str = "mutmap",
@@ -293,8 +309,12 @@ def analyze_express_attachments(
     demo_dir: Optional[str] = None,
     wt_paths: Optional[list[str]] = None,
     mut_paths: Optional[list[str]] = None,
+    single_bulk_vs_ref: bool = False,
+    auto_mode: bool = True,
+    selected_genome_id: Optional[str] = None,
+    sample_dir: Optional[str] = None,
 ) -> dict[str, Any]:
-    """一键智能剖析所有邮件附件：角色归类、显式/自动 WT vs F2 突变池分组、VCF/FASTQ 体检、本机基因组自动匹配。"""
+    """一键智能剖析所有邮件附件：角色归类、显式/自动 WT vs F2 突变池分组、复用 WT BAM、单混池无亲本 MutMap、本机基因组自动匹配。"""
     wt_norm = {os.path.normcase(os.path.abspath(p.strip().strip('"').strip("'"))) for p in (wt_paths or []) if p and p.strip()}
     mut_norm = {os.path.normcase(os.path.abspath(p.strip().strip('"').strip("'"))) for p in (mut_paths or []) if p and p.strip()}
 
@@ -310,17 +330,22 @@ def analyze_express_attachments(
             seen_norm.add(nk)
             clean_paths.append(s)
 
+    clean_paths, auto_gff_paths, annotation_suggestions = auto_attach_sibling_annotations(clean_paths)
+    auto_gff_norm = {os.path.normcase(os.path.abspath(p)) for p in auto_gff_paths}
+
     attachments: list[dict[str, Any]] = []
     vcf_files: list[str] = []
     gff_files: list[str] = []
     fasta_files: list[str] = []
     fastq_files: list[str] = []
+    bam_files: list[str] = []
 
     role_labels = {
         "vcf": "VCF 变异数据",
         "gff": "GFF3/GTF 基因注释",
         "fasta": "FASTA 参考基因组",
         "fastq": "FASTQ 测序数据",
+        "bam": "已比对 WT BAM",
         "other": "其他附件",
     }
 
@@ -336,7 +361,7 @@ def analyze_express_attachments(
             "role_label": role_labels[role],
             "group": grp,
             "size_bytes": size,
-            "auto_matched": False,
+            "auto_matched": nk in auto_gff_norm,
         })
         if role == "vcf":
             vcf_files.append(p)
@@ -346,11 +371,20 @@ def analyze_express_attachments(
             fasta_files.append(p)
         elif role == "fastq":
             fastq_files.append(p)
+        elif role == "bam":
+            bam_files.append(p)
 
     notices: list[dict[str, str]] = []
     warnings: list[str] = []
+    for auto_gff in auto_gff_paths:
+        notices.append({
+            "level": "ok",
+            "text": f"已根据参考基因组文件名前缀自动关联同目录注释：{os.path.basename(auto_gff)}。",
+        })
+    for suggestion in annotation_suggestions:
+        warnings.append(suggestion.get("reason") or "发现可能的注释文件，但无法安全自动关联，请手动核对组装版本。")
 
-    if fastq_files and not vcf_files:
+    if (fastq_files or bam_files) and not vcf_files:
         req_intent = (intent or "mutmap").strip().lower()
         if req_intent not in ("mutmap", "mutmap_plus", "compare"):
             req_intent = "mutmap"
@@ -363,10 +397,11 @@ def analyze_express_attachments(
 
         # 自动匹配官方示范基因组或本机已就绪参考基因组
         if not ref_path:
-            all_bn = " ".join(os.path.basename(p).lower() for p in fastq_files)
+            demo_reads = {os.path.realpath(os.path.join(demo_dir, f"mutmap_{name}.{end}.fastq.gz"))
+                          for name in ("bulk","cultivar") for end in (1,2)} if demo_dir else set()
             demo_fa = os.path.join(demo_dir, "mutmap_ref.fasta") if demo_dir else ""
             demo_gff = os.path.join(demo_dir, "mutmap_genes.gff3") if demo_dir else ""
-            if demo_fa and os.path.isfile(demo_fa) and ("mutmap_cultivar" in all_bn or "mutmap_bulk" in all_bn):
+            if demo_fa and os.path.isfile(demo_fa) and fastq_files and all(os.path.realpath(p) in demo_reads for p in fastq_files):
                 auto_genome = {
                     "id": "official_demo_ref",
                     "name": "MutMap 官方示范参考基因组 (chr1–chr3)",
@@ -377,25 +412,82 @@ def analyze_express_attachments(
                 ref_path = auto_genome["ref_path"]
                 if not gff_path:
                     gff_path = auto_genome["gff_path"]
-            elif ready_genomes:
-                auto_genome = ready_genomes[0]
-                ref_path = auto_genome["ref_path"]
-                if not gff_path:
-                    gff_path = auto_genome.get("gff_path")
+            # If the user explicitly selected a ready genome from the Genome Hub,
+            # resolve it here so single-bulk/direct-vs-ref readiness matches the UI.
+            if not ref_path and selected_genome_id:
+                sel_id = str(selected_genome_id).strip()
+                picked_g = next(
+                    (g for g in ready_genomes if str(g.get("id") or "") == sel_id and g.get("ref_path") and os.path.isfile(g["ref_path"])),
+                    None,
+                )
+                if picked_g:
+                    auto_genome = picked_g
+                    ref_path = picked_g["ref_path"]
+                    if not gff_path and picked_g.get("gff_path") and os.path.isfile(picked_g["gff_path"]):
+                        gff_path = picked_g["gff_path"]
+            # FASTQ names alone cannot tell which assembly to use. The selected
+            # hub entry is resolved by the client, alongside the manual FASTA.
 
         if unpaired:
             warnings.append(
                 f"有 {len(unpaired)} 个 FASTQ 尚未配成双端（R1 + R2）：{', '.join(os.path.basename(x) for x in unpaired[:4])}，请补齐另一端。"
             )
 
-        if len(pairs) < 2:
-            warnings.append(
-                f"当前已识别 {len(pairs)} 组完整双端样本；请一次拖入/选入「野生型」和「突变体池」共 2 组（4 个 .fq.gz）双端 Clean/Raw Data 文件。"
+        # 分支 1：⚡ 复用已有野生型 BAM + 1 组突变池双端 FASTQ（提速 ~50%）
+        reused_wt_bam: Optional[str] = None
+        if bam_files and not single_bulk_vs_ref:
+            wt_bams = [b for b in bam_files if os.path.normcase(os.path.abspath(b)) in wt_norm]
+            reused_wt_bam = wt_bams[0] if wt_bams else bam_files[0]
+
+        if reused_wt_bam and len(pairs) >= 1:
+            mut_idx = next(
+                (i for i, pr in enumerate(pairs) if os.path.normcase(os.path.abspath(pr["r1"])) in mut_norm or os.path.normcase(os.path.abspath(pr["r2"])) in mut_norm),
+                0,
             )
+            mut_pair = pairs[mut_idx]
+            all_names_str = os.path.basename(mut_pair["r1"]) + " " + os.path.basename(mut_pair["r2"])
+            hint_clean = bool(_CLEAN_HINT_RE.search(all_names_str))
+            hint_raw = bool(_RAW_HINT_RE.search(all_names_str))
+            q30_val: Optional[float] = None
+            adapter_pct: Optional[float] = None
+            paired_id_ok = True
+            try:
+                r1_stat = _scan_single_fastq(mut_pair["r1"], max_reads=400)
+                r2_stat = _scan_single_fastq(mut_pair["r2"], max_reads=400)
+                q30_val = round((r1_stat["q30_pct"] + r2_stat["q30_pct"]) / 2.0, 1)
+                adapter_pct = round(max(r1_stat["adapter_hit_pct"], r2_stat["adapter_hit_pct"]), 2)
+                paired_id_ok = bool(r1_stat["first_ids"] and r1_stat["first_ids"] == r2_stat["first_ids"])
+            except Exception:
+                pass
+            if not paired_id_ok:
+                warnings.append("抽检发现突变池 R1 与 R2 的首条 Read ID 不一致，请核对配对。")
+            if (hint_clean and not hint_raw and (adapter_pct is None or adapter_pct <= 1.0)) or (
+                not hint_raw and q30_val is not None and q30_val >= 85.0 and (adapter_pct or 0.0) <= 0.5
+            ):
+                data_type, run_fastp = "clean", False
+            else:
+                data_type, run_fastp = "raw", True
+
+            notices.append({
+                "level": "ok",
+                "text": f"⚡ 已挂载可复用的野生型 BAM（{os.path.basename(reused_wt_bam)}）：将直接跳过 WT 比对与去重，仅比对 F2 突变池「{mut_pair['sample']}」！",
+            })
+            if not ref_path:
+                warnings.append("需要选择与该野生型 BAM 一致的参考基因组 FASTA（.fa）。")
+            if not gff_path or not os.path.isfile(gff_path):
+                warnings.append("缺少配套的基因注释文件 GFF3/GTF：参考基因组与基因注释缺一不可，请补充 .gff3/.gtf 或在基因组库选用含完整注释的物种。")
+            if len(fasta_files) > 1 or len(gff_files) > 1:
+                warnings.append("请只保留一套参考基因组与配套注释。")
+
+            can_run = bool(ref_path and os.path.isfile(ref_path) and gff_path and os.path.isfile(gff_path) and len(fasta_files) <= 1 and len(gff_files) <= 1)
+            mode_tag = "MutMap+" if req_intent == "mutmap_plus" else ("材料对比" if req_intent == "compare" else "MutMap")
+            job_name = f"{mut_pair['sample']}_ReuseWTBAM_{mode_tag}"
             return {
-                "ready": False,
+                "ready": can_run,
                 "input_kind": "fastq",
                 "has_fastq_only": True,
+                "reused_wt_bam": True,
+                "single_bulk_vs_ref": False,
                 "attachments": attachments,
                 "notices": notices,
                 "warnings": warnings,
@@ -404,6 +496,179 @@ def analyze_express_attachments(
                 "fastq_analysis": {
                     "pairs": pairs,
                     "unpaired": [os.path.basename(x) for x in unpaired],
+                    "wt_bam_path": reused_wt_bam,
+                    "sample1_index": 0,
+                    "sample2_index": mut_idx,
+                    "sample_reason": f"复用 WT BAM ({os.path.basename(reused_wt_bam)}) vs 突变池「{mut_pair['sample']}」",
+                    "data_type": data_type,
+                    "run_fastp": run_fastp,
+                    "q30_preview": q30_val,
+                    "adapter_pct": adapter_pct,
+                    "paired_id_ok": paired_id_ok,
+                },
+                "recommendation": {
+                    "input_kind": "fastq",
+                    "name": job_name,
+                    "mode": req_intent,
+                    "data_type": data_type,
+                    "run_fastp": run_fastp,
+                    "ref_path": ref_path,
+                    "gff_path": gff_path,
+                    "wt_bam_path": reused_wt_bam,
+                    "single_bulk_vs_ref": False,
+                    "sample1_index": 0,
+                    "sample2_index": mut_idx,
+                    "sample1_r1": "",
+                    "sample1_r2": "",
+                    "sample2_r1": mut_pair["r1"],
+                    "sample2_r2": mut_pair["r2"],
+                    "sample_reason": f"复用 WT BAM ({os.path.basename(reused_wt_bam)}) vs 突变池「{mut_pair['sample']}」",
+                    "suggest_mutmap_plus": False,
+                },
+            }
+
+        # 分支 2：🧪 无亲本单混池 MutMap / 单材料直比参考基因组（vs Reference）FASTQ 模式（仅需右侧 1 组双端 R1+R2）
+        if single_bulk_vs_ref and req_intent in ("mutmap", "compare") and len(pairs) >= 1:
+            mut_idx = next(
+                (i for i, pr in enumerate(pairs) if os.path.normcase(os.path.abspath(pr["r1"])) in mut_norm or os.path.normcase(os.path.abspath(pr["r2"])) in mut_norm),
+                0,
+            )
+            mut_pair = pairs[mut_idx]
+            all_names_str = os.path.basename(mut_pair["r1"]) + " " + os.path.basename(mut_pair["r2"])
+            hint_clean = bool(_CLEAN_HINT_RE.search(all_names_str))
+            hint_raw = bool(_RAW_HINT_RE.search(all_names_str))
+            q30_val = None
+            adapter_pct = None
+            paired_id_ok = True
+            try:
+                r1_stat = _scan_single_fastq(mut_pair["r1"], max_reads=400)
+                r2_stat = _scan_single_fastq(mut_pair["r2"], max_reads=400)
+                q30_val = round((r1_stat["q30_pct"] + r2_stat["q30_pct"]) / 2.0, 1)
+                adapter_pct = round(max(r1_stat["adapter_hit_pct"], r2_stat["adapter_hit_pct"]), 2)
+                paired_id_ok = bool(r1_stat["first_ids"] and r1_stat["first_ids"] == r2_stat["first_ids"])
+            except Exception:
+                pass
+            if (hint_clean and not hint_raw and (adapter_pct is None or adapter_pct <= 1.0)) or (
+                not hint_raw and q30_val is not None and q30_val >= 85.0 and (adapter_pct or 0.0) <= 0.5
+            ):
+                data_type, run_fastp = "clean", False
+            else:
+                data_type, run_fastp = "raw", True
+
+            is_compare_ref = req_intent == "compare"
+            if is_compare_ref:
+                notices.append({
+                    "level": "ok",
+                    "text": f"🧬 单材料直比参考基因组：仅比对待测材料「{mut_pair['sample']}」，直接以所选参考基因组（如 NIP / 玉米 B73 / 拟南芥 TAIR10）作为野生型对照，全基因组检出 SNP + InDel 差异位点、受累基因表与克隆表型（跳过 WT 比对）！",
+                })
+            else:
+                notices.append({
+                    "level": "info",
+                    "text": f"🧪 无亲本单混池 MutMap (vs Reference)：仅比对突变池「{mut_pair['sample']}」并以参考基因组作为虚拟 0/0 亲本（适合与参考基因组同源的纯系，如纯正日本晴/Col-0；按需勾选 EMS G→A/C→T 过滤降噪并自动检测背景失配）。",
+                })
+            if not ref_path:
+                warnings.append("以参考基因组为对照比对需要配套 FASTA（.fa）：请拖入或从右上角「基因组库」一键选用。")
+            if not gff_path or not os.path.isfile(gff_path):
+                warnings.append("缺少配套的基因注释文件 GFF3/GTF：参考基因组与基因注释缺一不可，请补充 .gff3/.gtf 或在基因组库选用含完整注释的物种。")
+            if len(fasta_files) > 1 or len(gff_files) > 1:
+                warnings.append("请只保留一套参考基因组与配套注释。")
+            can_run = bool(ref_path and os.path.isfile(ref_path) and gff_path and os.path.isfile(gff_path) and len(fasta_files) <= 1 and len(gff_files) <= 1)
+            job_name = (
+                f"{mut_pair['sample']}_vs_Ref_Compare"
+                if is_compare_ref
+                else f"{mut_pair['sample']}_NoWT_RefMutMap"
+            )
+            sample_reason_txt = (
+                f"参考基因组 (WT 对照) vs 待测材料「{mut_pair['sample']}」"
+                if is_compare_ref
+                else f"参考基因组 (虚拟 0/0 亲本) vs 突变池「{mut_pair['sample']}」"
+            )
+            return {
+                "ready": can_run,
+                "input_kind": "fastq",
+                "has_fastq_only": True,
+                "reused_wt_bam": False,
+                "single_bulk_vs_ref": True,
+                "attachments": attachments,
+                "notices": notices,
+                "warnings": warnings,
+                "auto_genome": auto_genome,
+                "ready_genomes": ready_genomes,
+                "fastq_analysis": {
+                    "pairs": pairs,
+                    "unpaired": [os.path.basename(x) for x in unpaired],
+                    "sample1_index": 0,
+                    "sample2_index": mut_idx,
+                    "sample_reason": sample_reason_txt,
+                    "data_type": data_type,
+                    "run_fastp": run_fastp,
+                    "q30_preview": q30_val,
+                    "adapter_pct": adapter_pct,
+                    "paired_id_ok": paired_id_ok,
+                },
+                "recommendation": {
+                    "input_kind": "fastq",
+                    "name": job_name,
+                    "mode": "compare" if is_compare_ref else "mutmap",
+                    "compare_input_mode": "single_vcf_vs_ref" if is_compare_ref else "joint_vcf",
+                    "data_type": data_type,
+                    "run_fastp": run_fastp,
+                    "ref_path": ref_path,
+                    "gff_path": gff_path,
+                    "wt_bam_path": None,
+                    "single_bulk_vs_ref": True,
+                    "ems_only": False,
+                    "sample1_index": 0,
+                    "sample2_index": mut_idx,
+                    "sample1_r1": "",
+                    "sample1_r2": "",
+                    "sample2_r1": mut_pair["r1"],
+                    "sample2_r2": mut_pair["r2"],
+                    "sample_reason": sample_reason_txt,
+                    "suggest_mutmap_plus": False,
+                },
+            }
+
+        if len(pairs) < 2:
+            if single_bulk_vs_ref and req_intent == "compare":
+                notices.append({
+                    "level": "info",
+                    "text": "🧬 已选定以参考基因组作为野生型对照：请在右侧卡槽 ② 选入待测品种/突变材料的双端 R1 + R2 FASTQ（或单样本 VCF）即可一键分析。",
+                })
+            elif single_bulk_vs_ref and req_intent == "mutmap":
+                notices.append({
+                    "level": "info",
+                    "text": "🧪 已开启无亲本单混池模式：请在右侧卡槽 ② 选入 F2 突变池的双端 R1 + R2 FASTQ（或 1 个单样本 VCF）即可一键运行。",
+                })
+            elif reused_wt_bam:
+                notices.append({
+                    "level": "ok",
+                    "text": "⚡ 已挂载可复用野生型 WT BAM（跳过 WT 比对）：请在右侧卡槽 ② 选入待测双端 R1 + R2 FASTQ。",
+                })
+            else:
+                if req_intent == "compare":
+                    warnings.append(
+                        f"当前已识别 {len(pairs)} 组完整双端样本；请在左侧选入「野生型 FASTQ/WT BAM」，或直接点击左侧「以参考基因组作对照（支持水稻/玉米/小麦/拟南芥等）」仅凭右侧材料运行。"
+                    )
+                else:
+                    warnings.append(
+                        f"当前已识别 {len(pairs)} 组完整双端样本；请选入「野生型 FASTQ/复用 WT BAM」+「F2 突变池 FASTQ」，或选择上方「无亲本单混池 (vs 参考基因组)」仅凭突变池运行。"
+                    )
+            return {
+                "ready": False,
+                "input_kind": "fastq",
+                "has_fastq_only": True,
+                "reused_wt_bam": bool(reused_wt_bam),
+                "single_bulk_vs_ref": bool(single_bulk_vs_ref),
+                "attachments": attachments,
+                "notices": notices,
+                "warnings": warnings,
+                "auto_genome": auto_genome,
+                "ready_genomes": ready_genomes,
+                "fastq_analysis": {
+                    "pairs": pairs,
+                    "unpaired": [os.path.basename(x) for x in unpaired],
+                    "wt_bam_path": reused_wt_bam,
                     "data_type": "clean",
                     "run_fastp": False,
                 },
@@ -437,50 +702,51 @@ def analyze_express_attachments(
         else:
             s1_idx, s2_idx, sample_reason, suggest_plus = guess_sample_pair(pair_names)
         resolved_mode = req_intent
-        if req_intent == "mutmap" and suggest_plus:
+        if auto_mode and req_intent == "mutmap" and suggest_plus:
             resolved_mode = "mutmap_plus"
             notices.append({
                 "level": "info",
                 "text": f"检测到双混池样本名（{pair_names[s1_idx]} / {pair_names[s2_idx]}），已自动推荐 MutMap+ 双混池 (ΔSNP-index) 模式。",
             })
 
-        # 毫秒级抽检首对双端 FASTQ 质量与接头率，智能判定 Clean Data（跳 fastp）还是 Raw Data（跑 fastp）
-        all_names_str = " ".join(os.path.basename(p) for p in fastq_files)
-        hint_clean = bool(_CLEAN_HINT_RE.search(all_names_str))
-        hint_raw = bool(_RAW_HINT_RE.search(all_names_str))
+        # Sample both pairs. A clean WT alone cannot establish that the bulk is clean.
+        chosen_pairs = (pairs[s1_idx], pairs[s2_idx])
+        pair_names_text = [" ".join(os.path.basename(p[end]) for end in ("r1", "r2")) for p in chosen_pairs]
+        hint_clean = all(_CLEAN_HINT_RE.search(text) for text in pair_names_text)
+        hint_raw = any(_RAW_HINT_RE.search(text) for text in pair_names_text)
         q30_val: Optional[float] = None
         adapter_pct: Optional[float] = None
         paired_id_ok = True
         try:
-            r1_stat = _scan_single_fastq(pairs[s1_idx]["r1"], max_reads=400)
-            r2_stat = _scan_single_fastq(pairs[s1_idx]["r2"], max_reads=400)
-            q30_val = round((r1_stat["q30_pct"] + r2_stat["q30_pct"]) / 2.0, 1)
-            adapter_pct = round(max(r1_stat["adapter_hit_pct"], r2_stat["adapter_hit_pct"]), 2)
-            paired_id_ok = bool(r1_stat["first_ids"] and r1_stat["first_ids"] == r2_stat["first_ids"])
-        except Exception:
-            pass
+            previews = [
+                [_scan_single_fastq(pair[end], max_reads=400) for end in ("r1", "r2")]
+                for pair in chosen_pairs
+            ]
+            q30_val = round(min((r1["q30_pct"] + r2["q30_pct"]) / 2 for r1, r2 in previews), 1)
+            adapter_pct = max(stat["adapter_hit_pct"] for both in previews for stat in both)
+            paired_id_ok = all(r1["first_ids"] and r1["first_ids"] == r2["first_ids"] for r1, r2 in previews)
+        except (OSError, ValueError, EOFError, IndexError) as exc:
+            warnings.append(f"无法完成 FASTQ 抽检，请在分析前核对文件。{exc}")
 
         if not paired_id_ok:
-            warnings.append("抽检发现某组 R1 与 R2 的首条 Read ID 不一致，请核对文件是否配对正确。")
-
-        if hint_clean and (adapter_pct is None or adapter_pct <= 1.0):
-            data_type, run_fastp = "clean", False
-            notices.append({
-                "level": "ok",
-                "text": f"已自动识别为 Clean Data（抽检 Q30={q30_val if q30_val is not None else '—'}%，接头残留 {adapter_pct if adapter_pct is not None else 0}%）：默认跳过 fastp 直连比对，提速约 35%！",
-            })
-        elif not hint_raw and q30_val is not None and q30_val >= 85.0 and (adapter_pct or 0.0) <= 0.5:
-            data_type, run_fastp = "clean", False
-            notices.append({
-                "level": "ok",
-                "text": f"抽检显示数据极干净（Q30={q30_val}%，接头残留 {adapter_pct}%）：已自动切换 Clean Data 极速直连模式（跳过 fastp，也可下方手动开启清洗）。",
-            })
-        else:
-            data_type, run_fastp = "raw", True
+            warnings.append("抽检中 R1 与 R2 的读段编号不一致，请核对文件配对。")
+        if hint_raw and any(_CLEAN_HINT_RE.search(text) for text in pair_names_text):
+            warnings.append("文件名同时包含 Raw 和 Clean 标识。此任务对两个样本使用相同的质控设置，请先确认两组数据的处理状态。")
+        direct = not hint_raw and paired_id_ok and adapter_pct is not None and (
+            (hint_clean and adapter_pct <= 1.0)
+            or (q30_val is not None and q30_val >= 85.0 and adapter_pct <= 0.5)
+        )
+        data_type, run_fastp = ("clean", False) if direct else ("raw", True)
+        if q30_val is not None:
             notices.append({
                 "level": "info",
-                "text": f"已自动识别为原始 Raw Data（抽检 Q30={q30_val if q30_val is not None else '—'}%，接头 {adapter_pct if adapter_pct is not None else '—'}%）：将自动运行 fastp 去接头质控 → 比对 → 生成 VCF → MutMap 定位！",
+                "text": f"双样本抽检中较低的 Q30 为 {q30_val}%，单端最高接头检出率为 {adapter_pct}%。请按测序公司交付类型核对质控设置。",
             })
+        notices.append({
+            "topic": "fastp_auto",
+            "level": "ok" if direct else "info",
+            "text": "自动选择 Clean Data，跳过 fastp 直接比对。" if direct else "自动选择 Raw Data，使用 fastp 质控并去接头。",
+        })
 
         if auto_genome:
             notices.append({
@@ -489,8 +755,12 @@ def analyze_express_attachments(
             })
         elif not ref_path:
             warnings.append("从 Clean / Raw Data 比对生成 VCF 需要配套的参考基因组 FASTA（.fa）：请拖入 .fa 文件，或点右上角「基因组库」一键下载。")
+        if not gff_path or not os.path.isfile(gff_path):
+            warnings.append("缺少配套的基因注释文件 GFF3/GTF：参考基因组与基因注释缺一不可，请点击「选本机 GFF3」或在基因组库选用含完整注释的物种。")
+        if len(fasta_files) > 1 or len(gff_files) > 1:
+            warnings.append("请只保留一套参考基因组与配套注释。")
 
-        can_run = bool(ref_path and os.path.isfile(ref_path) and len(pairs) >= 2)
+        can_run = bool(ref_path and os.path.isfile(ref_path) and gff_path and os.path.isfile(gff_path) and len(pairs) >= 2 and len(fasta_files) <= 1 and len(gff_files) <= 1)
         mode_tag = "MutMap+" if resolved_mode == "mutmap_plus" else ("材料对比" if resolved_mode == "compare" else "MutMap")
         dtype_tag = "CleanData" if data_type == "clean" else "RawData"
         job_name = f"{pair_names[s2_idx]}_{dtype_tag}_{mode_tag}"
@@ -535,6 +805,59 @@ def analyze_express_attachments(
             },
         }
 
+    if not vcf_files and not fastq_files and not bam_files and len(fasta_files) >= 2:
+        exp_wt_fa = next((f for f in fasta_files if os.path.normcase(os.path.abspath(f)) in wt_norm), None)
+        exp_mut_fa = next((f for f in fasta_files if os.path.normcase(os.path.abspath(f)) in mut_norm), None)
+        ref_fa = exp_wt_fa or fasta_files[0]
+        qry_fa = exp_mut_fa or next((f for f in fasta_files if f != ref_fa), fasta_files[1])
+        gff_path_g: Optional[str] = gff_files[0] if gff_files else None
+        if not gff_path_g:
+            guess = guess_sibling_annotation(ref_fa)
+            if guess.get("matched") and guess.get("gff_path"):
+                gff_path_g = guess["gff_path"]
+                notices.append({
+                    "level": "ok",
+                    "text": f"已为基准品种基因组自动关联同目录注释：{os.path.basename(gff_path_g)}。",
+                })
+        ref_name = os.path.basename(ref_fa)
+        qry_name = os.path.basename(qry_fa)
+        ready_genomes = _list_ready_local_genomes(genome_hub)
+        notices.append({
+            "level": "ok",
+            "text": f"检测到 2 份组装基因组 FASTA，已自动切换为「双基因组序列对比」：{ref_name} vs {qry_name}。",
+        })
+        has_valid_gff_g = bool(gff_path_g and os.path.isfile(gff_path_g))
+        if not has_valid_gff_g:
+            warnings.append("双基因组对比需要配套基准基因组 A 的基因注释 GFF3/GTF（参考基因组与基因注释缺一不可）。")
+        return {
+            "ready": has_valid_gff_g,
+            "input_kind": "genomes",
+            "has_fastq_only": False,
+            "attachments": attachments,
+            "notices": notices,
+            "warnings": warnings,
+            "ready_genomes": ready_genomes,
+            "genome_pair": {
+                "ref_genome_path": ref_fa,
+                "query_genome_path": qry_fa,
+                "ref_name": ref_name,
+                "query_name": qry_name,
+                "gff_path": gff_path_g,
+            },
+            "recommendation": {
+                "input_kind": "genomes",
+                "name": f"双基因组对比_{qry_name}_vs_{ref_name}",
+                "mode": "compare",
+                "compare_input_mode": "two_genomes",
+                "ref_genome_path": ref_fa,
+                "query_genome_path": qry_fa,
+                "ref_path": ref_fa,
+                "gff_path": gff_path_g,
+                "sample1_name": ref_name,
+                "sample2_name": qry_name,
+            },
+        }
+
     if not vcf_files:
         return {
             "ready": False,
@@ -555,8 +878,9 @@ def analyze_express_attachments(
         # 优先尊重显式 WT / Mutant 分组，否则按文件名智能区分
         exp_wt_v = next((v for v in vcf_files if os.path.normcase(os.path.abspath(v)) in wt_norm), None)
         exp_mut_v = next((v for v in vcf_files if os.path.normcase(os.path.abspath(v)) in mut_norm), None)
-        if exp_wt_v and exp_mut_v and exp_wt_v != exp_mut_v:
-            wt_vcf, primary_vcf = exp_wt_v, exp_mut_v
+        if exp_wt_v or exp_mut_v:
+            wt_vcf = exp_wt_v or next(v for v in vcf_files if v != exp_mut_v)
+            primary_vcf = exp_mut_v or next(v for v in vcf_files if v != wt_vcf)
         else:
             s0_wt = _score_name(os.path.basename(vcf_files[0]), _WT_PATTERNS)
             s1_wt = _score_name(os.path.basename(vcf_files[1]), _WT_PATTERNS)
@@ -573,6 +897,9 @@ def analyze_express_attachments(
         })
 
     inspect_main = inspect_vcf(primary_vcf)
+    wt_info = inspect_vcf(wt_vcf) if wt_vcf else {}
+    wt_samples = [(v.get("name") if isinstance(v, dict) else str(v)) or f"Sample{i+1}"
+                  for i,v in enumerate(wt_info.get("samples") or [])]
     raw_samples = inspect_main.get("samples") or []
     samples = [
         (s.get("name") if isinstance(s, dict) else str(s)) or f"Sample{i + 1}"
@@ -596,23 +923,40 @@ def analyze_express_attachments(
     sample_reason = ""
     suggest_plus = False
 
+    resolved_single_bulk = False
     if len(vcf_files) >= 2:
         resolved_mode = "compare"
         compare_input_mode = "two_vcf"
         sample1_idx = 0
         sample2_idx = 0
-        sample_reason = "双独立 VCF 对比模式：无需选列，直接全基因组比对"
+        sample_reason = "双独立 VCF 对比，请分别核对两份文件中的样本。"
+    elif single_bulk_vs_ref and req_intent == "compare" and len(samples) >= 1:
+        resolved_mode = "compare"
+        compare_input_mode = "single_vcf_vs_ref"
+        resolved_single_bulk = True
+        sample1_idx = 0
+        sample2_idx = 0 if len(samples) == 1 else (1 if len(samples) >= 2 else 0)
+        sample_reason = f"🧬 单材料直比参考基因组：以参考基因组作为野生型对照 vs「{samples[sample2_idx]}」"
+        notices.append({"level": "info", "text": sample_reason})
+    elif single_bulk_vs_ref and req_intent == "mutmap" and len(samples) >= 1:
+        resolved_mode = "mutmap"
+        resolved_single_bulk = True
+        sample1_idx = 0
+        sample2_idx = 0 if len(samples) == 1 else (1 if len(samples) >= 2 else 0)
+        sample_reason = f"🧪 无亲本单混池 MutMap (vs Reference)：参考基因组虚拟亲本 vs「{samples[sample2_idx]}」（按需勾选 EMS G→A/C→T 降噪与背景失配检测）"
+        notices.append({"level": "info", "text": sample_reason})
     elif len(samples) == 1:
-        # 仅 1 个样本列：自动切为「材料 vs 参考基因组」对比模式，避免报错卡住用户
+        # 仅 1 个样本列：默认切为「材料 vs 参考基因组」对比模式；也提示可勾选无亲本单混池 MutMap
         resolved_mode = "compare"
         compare_input_mode = "single_vcf_vs_ref"
         sample1_idx = 0
         sample2_idx = 0
-        sample_reason = f"检测到单样本 VCF（{samples[0]}），已自动切换为「待测材料 vs 参考基因组」突变与基因分析"
+        resolved_single_bulk = True
+        sample_reason = f"检测到单样本 VCF（{samples[0]}），已自动切换为「待测材料 vs 参考基因组」对比；若需绘制无亲本 SNP-index 图，可勾选上方「无亲本单混池 MutMap」"
         notices.append({"level": "info", "text": sample_reason})
     elif len(samples) >= 2:
         sample1_idx, sample2_idx, sample_reason, suggest_plus = guess_sample_pair(samples)
-        if req_intent == "mutmap" and suggest_plus:
+        if auto_mode and req_intent == "mutmap" and suggest_plus:
             resolved_mode = "mutmap_plus"
             notices.append({
                 "level": "info",
@@ -621,23 +965,41 @@ def analyze_express_attachments(
         elif req_intent == "compare":
             compare_input_mode = "joint_vcf"
 
-    # 参考基因组 FASTA 与 GFF3：优先使用用户附带的，其次自动匹配本机基因组库
+    # 参考基因组 FASTA 与 GFF3：优先使用用户附带的，其次使用手动选定的基因组库条目，最后按染色体自动匹配
     ref_path: Optional[str] = fasta_files[0] if fasta_files else None
     gff_path: Optional[str] = gff_files[0] if gff_files else None
     auto_genome: Optional[dict[str, Any]] = None
 
+    demo_vcf = inspect_main.get("is_mutmap_demo") and (not wt_vcf or wt_info.get("is_mutmap_demo"))
+    mutmap_demo_dir = demo_dir if demo_vcf else None
+    if not ref_path and selected_genome_id:
+        sel_id = str(selected_genome_id).strip()
+        ready_genomes = _list_ready_local_genomes(genome_hub)
+        picked_g = next(
+            (g for g in ready_genomes if str(g.get("id") or "") == sel_id and g.get("ref_path") and os.path.isfile(g["ref_path"])),
+            None,
+        )
+        if picked_g:
+            auto_genome = picked_g
+            ref_path = picked_g["ref_path"]
+            if not gff_path and picked_g.get("gff_path") and os.path.isfile(picked_g["gff_path"]):
+                gff_path = picked_g["gff_path"]
+            notices.append({
+                "level": "ok",
+                "text": f"已按所选参考基因组自动填入：{picked_g['name']}。",
+            })
     if not ref_path and not gff_path:
-        auto_genome = auto_match_local_genome(vcf_chroms, genome_hub=genome_hub, demo_dir=demo_dir)
+        auto_genome = auto_match_local_genome(vcf_chroms, genome_hub=None if demo_vcf else genome_hub, demo_dir=mutmap_demo_dir)
         if auto_genome:
             ref_path = auto_genome["ref_path"]
             gff_path = auto_genome.get("gff_path")
             notices.append({
                 "level": "ok",
-                "text": f"已按染色体自动匹配本机参考基因组：{auto_genome['name']}（含 GFF3 注释与引物序列支持）。",
+                "text": f"按染色体名称推荐 {auto_genome['name']}，请核对物种和组装版本。",
             })
     elif gff_path and not ref_path:
         # 附了 GFF3 却漏了 FASTA：尝试从本机基因组库补齐对应 FASTA
-        auto_genome = auto_match_local_genome(vcf_chroms, genome_hub=genome_hub, demo_dir=demo_dir)
+        auto_genome = auto_match_local_genome(vcf_chroms, genome_hub=None if demo_vcf else genome_hub, demo_dir=mutmap_demo_dir)
         if auto_genome and auto_genome.get("ref_path"):
             ref_path = auto_genome["ref_path"]
             notices.append({
@@ -645,19 +1007,23 @@ def analyze_express_attachments(
                 "text": f"已自动补齐配套参考基因组 FASTA：{auto_genome['name']}。",
             })
         else:
-            warnings.append("您附带了 GFF3 注释文件，但缺少配套的参考基因组 FASTA（.fa）；可再拖入 FASTA 或先不附 GFF3 直接绘制 SNP-index 定位图。")
+            warnings.append("您已选择 GFF3 注释文件，但缺少配套的参考基因组 FASTA（.fa）：参考基因组与基因注释缺一不可，请补充 FASTA 后再启动。")
 
     has_ann = bool(inspect_main.get("has_ann"))
     if not gff_path and not has_ann:
         notices.append({
             "level": "info",
-            "text": "当前仅附带 VCF：可立即绘制完美 SNP-index 定位图与预测定位区间；若再拖入 FASTA + GFF3，还可同步列出每个候选基因与氨基酸突变。",
+            "text": "可先查看变异位点。如需基因和氨基酸注释，请添加与 VCF 版本一致的 FASTA 和 GFF3。",
         })
 
     # 检查 BSA 模式必需的 AD 字段
     can_run = True
     if resolved_mode in ("mutmap", "mutmap_plus"):
-        if not inspect_main.get("can_run"):
+        if resolved_single_bulk:
+            if not inspect_main.get("can_run_single_bulk"):
+                can_run = False
+                warnings.append("无亲本单混池 MutMap 需要 VCF 包含有效的 GT 与 AD（等位基因深度）字段。")
+        elif not inspect_main.get("can_run"):
             can_run = False
             for chk in inspect_main.get("checks") or []:
                 if chk.get("level") == "error":
@@ -667,11 +1033,33 @@ def analyze_express_attachments(
             can_run = False
             warnings.append("VCF 文件缺少标准表头或正文为空，请检查后重试。")
 
-    if gff_path and not ref_path:
-        # 避免提交后因缺少 FASTA 报错，提示用户补 FASTA 或自动跳过 GFF
-        gff_for_run = None
-    else:
-        gff_for_run = gff_path
+    if wt_vcf and (not wt_samples or not wt_info.get("scanned_records")):
+        warnings.append("野生型 VCF 缺少样本列或记录，请重新选择。")
+        can_run = False
+    if len(vcf_files) > 2:
+        warnings.append("当前任务只能分析一个联合 VCF 或两个独立 VCF，请移除多余文件。")
+        can_run = False
+    if len(fasta_files)>1 or len(gff_files)>1:
+        warnings.append("请只保留一套参考基因组与配套注释。")
+        can_run = False
+    if fastq_files or bam_files:
+        warnings.append("当前已添加 VCF，FASTQ 和 BAM 不会参与本次分析。")
+    _pheno_demo_dirs = [d for d in (sample_dir, demo_dir) if d]
+    _is_rice_pheno_demo = any(
+        os.path.normcase(os.path.abspath(primary_vcf))
+        == os.path.normcase(os.path.abspath(os.path.join(d, "demo_rice_cloned_pheno.vcf.gz")))
+        for d in _pheno_demo_dirs
+    )
+    if not _is_rice_pheno_demo:
+        if not ref_path or not os.path.isfile(ref_path):
+            can_run = False
+            if not any("参考基因组 FASTA" in w for w in warnings):
+                warnings.append("缺少配套的参考基因组 FASTA（.fa）：参考基因组与基因注释缺一不可，请补充 FASTA 或从基因组库选用。")
+        if not gff_path or not os.path.isfile(gff_path):
+            can_run = False
+            if not any("GFF3/GTF" in w for w in warnings):
+                warnings.append("缺少配套的基因注释文件 GFF3/GTF：参考基因组与基因注释缺一不可，请点击「选本机 GFF3」或从基因组库选用。")
+    gff_for_run = gff_path if (ref_path and gff_path and os.path.isfile(gff_path)) else None
 
     # 生成默认简洁任务名称
     stem = os.path.basename(primary_vcf)
@@ -694,6 +1082,7 @@ def analyze_express_attachments(
             "path": primary_vcf,
             "name": os.path.basename(primary_vcf),
             "samples": samples,
+            "wt_samples": wt_samples,
             "n_samples": len(samples),
             "seen_chroms": vcf_chroms[:12],
             "has_ann": has_ann,
@@ -705,6 +1094,8 @@ def analyze_express_attachments(
             "name": job_name,
             "mode": resolved_mode,
             "compare_input_mode": compare_input_mode,
+            "single_bulk_vs_ref": resolved_single_bulk,
+            "ems_only": False,
             "vcf_path": primary_vcf,
             "wt_vcf_path": wt_vcf,
             "ref_path": ref_path,

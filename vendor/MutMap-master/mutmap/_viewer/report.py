@@ -673,6 +673,7 @@ def build_offline_html(
     static_root=None,
     scrub_paths=True,
     max_json_bytes=_DEFAULT_MAX_JSON_BYTES,
+    gene_meta=None,
 ):
     """Build a self-contained single-file interactive SNPindexViewer HTML report."""
     if not out_dir or not os.path.isdir(out_dir):
@@ -803,6 +804,35 @@ def build_offline_html(
         genes_compact = encode_genes_compact(parse_gff_file(resolved_gff))
         gff_source = os.path.basename(resolved_gff)
 
+    if gene_meta is None:
+        observed_genes = set()
+        for r in variants_compact:
+            if len(r) > 7 and isinstance(r[-1], list) and len(r[-1]) >= 4 and r[-1][3]:
+                observed_genes.add(str(r[-1][3]))
+        if observed_genes:
+            try:
+                from app.protein_annotator import build_viewer_gene_meta
+                gene_meta = build_viewer_gene_meta(observed_genes, gff_path=resolved_gff)
+            except Exception:
+                gene_meta = {}
+                if resolved_gff and os.path.isfile(resolved_gff):
+                    try:
+                        with _open_maybe_gzip(resolved_gff) as gfh:
+                            for gln in gfh:
+                                if gln.startswith("##FASTA"):
+                                    break
+                                if not gln or gln.startswith("#"):
+                                    continue
+                                gcols = gln.rstrip("\r\n").split("\t")
+                                if len(gcols) == 9 and gcols[2].lower() in _GENE_FTYPES:
+                                    ga = _parse_attrs(gcols[8])
+                                    gid_k = _clean_id(ga.get("ID") or ga.get("gene_id") or ga.get("Name") or "").upper()
+                                    gdesc = ga.get("Note") or ga.get("description") or ga.get("product") or ""
+                                    if gid_k and gdesc:
+                                        gene_meta[gid_k] = {"desc": gdesc}
+                    except Exception:
+                        pass
+
     run_name = os.path.basename(os.path.abspath(out_dir)) or "snpindex_run"
     if isinstance(params.get("out"), str) and params["out"].strip():
         tail = os.path.basename(params["out"].rstrip("/\\"))
@@ -836,6 +866,7 @@ def build_offline_html(
             },
             "gffSource": gff_source,
             "genesCompact": genes_compact,
+            "geneMeta": gene_meta or {},
         },
         "ui": {
             "selectedChrom": selected_chrom,

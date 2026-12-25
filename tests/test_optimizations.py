@@ -132,7 +132,7 @@ class TestRunnerReliabilityAndCache(unittest.TestCase):
             peak = 0
             lock = threading.Lock()
 
-            def fake_inner(job_id, job_dir, out_dir, payload_path):
+            def fake_inner(job_id, job_dir, out_dir, payload_path, **kwargs):
                 nonlocal active, peak
                 with lock:
                     active += 1
@@ -188,6 +188,8 @@ class TestRunnerReliabilityAndCache(unittest.TestCase):
             jm._update_upstream_progress(jid_run, "[变异检测进度] (4/8) chr1:1-5000000 完成")
             self.assertGreaterEqual(jm._jobs[jid_run]["progress"], 66)
 
+            # The simulated orphan was deleted by this installation.
+            jm._remember_cache(jid_orph, os.path.join(work_root,jid_orph))
             # 验证缓存扫描与安全清理（不删运行中）
             with patch.object(jm, "_work_cache_roots", return_value=[work_root]):
                 info = jm.inspect_work_drive_cache()
@@ -487,7 +489,7 @@ class TestSlidingWindowsAndKpiDrilldown(unittest.TestCase):
         from fastapi import HTTPException
         import app.main as main_mod
 
-        route_paths = {getattr(r, "path", "") for r in main_mod.app.routes}
+        route_paths = set(main_mod.app.openapi()["paths"].keys())
         self.assertIn("/api/jobs/{job_id}/sliding-windows", route_paths)
         self.assertIn("/api/jobs/{job_id}/sliding-windows/export", route_paths)
 
@@ -518,7 +520,9 @@ class TestSlidingWindowsAndKpiDrilldown(unittest.TestCase):
     def test_frontend_kpi_drilldown_and_i18n(self):
         static_dir = Path(__file__).resolve().parents[1] / "app" / "static"
         html = (static_dir / "index.html").read_text(encoding="utf-8")
-        js = (static_dir / "app.js").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8") + "\n" + "\n".join(
+            p.read_text(encoding="utf-8") for p in sorted((static_dir / "modules").glob("*.js"))
+        )
         i18n_js = (static_dir / "i18n.js").read_text(encoding="utf-8")
 
         for k in ("1", "2", "3", "4"):
@@ -739,7 +743,7 @@ class TestCloningSummaryHtmlReport(unittest.TestCase):
             self.assertIn("Retained variants", html_en)
             self.assertIn("Candidate intervals", html_en)
             self.assertIn("data:image/png;base64,", html_en)
-            self.assertIn("3/3 Consensus", html_en)
+            self.assertIn("Overlaps 3/3 core", html_en)
             self.assertIn("LOC_Os03g57940 (CKI)", html_en)
             self.assertIn("Tier S", html_en)
             self.assertIn("window.print()", html_en)
@@ -748,7 +752,7 @@ class TestCloningSummaryHtmlReport(unittest.TestCase):
             self.assertTrue(os.path.isfile(written))
             zh_text = Path(written).read_text(encoding="utf-8")
             self.assertIn("保留有效变异", zh_text)
-            self.assertIn("三算法共识", zh_text)
+            self.assertIn("与3/3核心窗口重叠", zh_text)
 
             # Compare mode HTML check
             cmp_res = {
@@ -762,7 +766,7 @@ class TestCloningSummaryHtmlReport(unittest.TestCase):
             self.assertIn("10079_vs_NIP", cmp_html)
 
             # FastAPI route check
-            route_paths = {getattr(r, "path", "") for r in main_mod.app.routes}
+            route_paths = set(main_mod.app.openapi()["paths"].keys())
             self.assertIn("/api/jobs/{job_id}/summary-report", route_paths)
             fake_job = {"id": "job_sc247", "name": "SC247_CleanData_MutMap", "out_dir": tmp, "mode": "mutmap"}
             orig_get_job = main_mod.job_manager.get_job
@@ -777,7 +781,7 @@ class TestCloningSummaryHtmlReport(unittest.TestCase):
                 r_dl = main_mod.api_job_summary_report("job_sc247", download=True, lang="zh")
                 self.assertEqual(r_dl.status_code, 200)
                 self.assertIn("attachment;", r_dl.headers.get("content-disposition", ""))
-                self.assertIn("SC247_CleanData_MutMap_cloning_report.html", r_dl.headers.get("content-disposition", ""))
+                self.assertIn("SC247_CleanData_MutMap_GeneCloning_MutMap_Report.html", r_dl.headers.get("content-disposition", ""))
             finally:
                 main_mod.job_manager.get_job = orig_get_job
                 main_mod.job_manager.get_job_results = orig_get_res
@@ -835,7 +839,9 @@ class TestDockerDesktopWslDistroFilter(unittest.TestCase):
     def test_express_multi_crop_genome_selector_wired(self):
         static_dir = Path(__file__).resolve().parents[1] / "app" / "static"
         html = (static_dir / "index.html").read_text(encoding="utf-8")
-        js = (static_dir / "app.js").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8") + "\n" + "\n".join(
+            p.read_text(encoding="utf-8") for p in sorted((static_dir / "modules").glob("*.js"))
+        )
         i18n_js = (static_dir / "i18n.js").read_text(encoding="utf-8")
 
         self.assertNotIn("openGenomeHubModal(", js)
@@ -894,8 +900,10 @@ class TestRunnerCompletionNoDeadlockAndGranularProgress(unittest.TestCase):
                 self.assertEqual(cur["stage_states"].get(sid), "done")
 
             out_dir = Path(cur["out_dir"])
-            self.assertTrue((out_dir / "cloning_report.html").is_file())
-            self.assertGreater((out_dir / "cloning_report.html").stat().st_size, 1024)
+            self.assertTrue((out_dir / "report.html").is_file())
+            self.assertGreater((out_dir / "report.html").stat().st_size, 1024)
+            self.assertFalse((out_dir / "cloning_report.html").exists())
+            self.assertFalse((out_dir / "cloning_report.zh.html").exists())
             self.assertTrue((out_dir.parent / "worker_result.json").is_file())
 
             logs_joined = "\n".join(mgr.get_logs(job_id))
@@ -921,6 +929,748 @@ class TestRunnerCompletionNoDeadlockAndGranularProgress(unittest.TestCase):
             self.assertEqual(j["stage_label"], "克隆库关联 (1250 / 5000)")
             self.assertGreater(j["progress"], 97.0)
             self.assertLess(j["progress"], 98.0)
+
+
+class TestLocalGenomeBindingAndLargeGenomeBwaGuard(unittest.TestCase):
+    def test_genome_hub_bind_local_catalog_and_custom_with_sibling_gff(self):
+        from app.genome_hub import GenomeHubManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            os.makedirs(runs_dir, exist_ok=True)
+            gdir = os.path.join(tmp, "my_genomes")
+            pdir = os.path.join(tmp, "private_genomes")
+            os.makedirs(gdir, exist_ok=True)
+            os.makedirs(pdir, exist_ok=True)
+            maize_fa = os.path.join(gdir, "Zea_mays_B73_v5.fa")
+            maize_gff = os.path.join(gdir, "Zea_mays_B73_v5.gff3")
+            custom_fa = os.path.join(pdir, "Private_Line.fa")
+            for p in (maize_fa, maize_gff, custom_fa):
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(">chr1\nACGTACGT\n")
+
+            hub = GenomeHubManager(project_root=tmp, runs_dir=runs_dir)
+            res = hub.bind_local_genome("maize_b73", maize_fa)
+            self.assertTrue(res["entry"]["is_ready"])
+            self.assertEqual(res["entry"]["source_type"], "local_link")
+            self.assertEqual(res["entry"]["gff_path"], os.path.abspath(maize_gff))
+
+            res_custom = hub.bind_local_genome("custom", custom_fa)
+            self.assertTrue(res_custom["entry"]["is_ready"])
+            self.assertEqual(res_custom["entry"]["source_type"], "custom_local")
+            self.assertIsNone(res_custom["entry"]["gff_path"])
+
+            # Verify persistence across reload
+            hub2 = GenomeHubManager(project_root=tmp, runs_dir=runs_dir)
+            listed = hub2.list_genomes()
+            m_entry = next(g for g in listed["genomes"] if g["id"] == "maize_b73")
+            c_entry = next(g for g in listed["genomes"] if g["id"] == res_custom["entry"]["id"])
+            self.assertTrue(m_entry["is_ready"])
+            self.assertTrue(c_entry["is_ready"])
+
+            hub2.unbind_local_genome("maize_b73")
+            hub2.unbind_local_genome(c_entry["id"])
+            listed_after = hub2.list_genomes()
+            self.assertFalse(any(g["id"] == c_entry["id"] for g in listed_after["genomes"]))
+
+    def test_large_genome_auto_switches_minibwa_to_bwa_and_protects_oom(self):
+        from unittest import mock
+        from app.upstream_pipeline import generate_upstream_bundle, resolve_safe_aligner
+
+        with mock.patch("app.upstream_pipeline.estimate_reference_size_mb", return_value=2180.0):
+            aln1, msg1 = resolve_safe_aligner("auto", "Zea_mays_B73_v5.fa")
+            self.assertEqual(aln1, "bwa")
+            self.assertIn("OOM", msg1)
+
+            aln2, msg2 = resolve_safe_aligner("minibwa", "Zea_mays_B73_v5.fa")
+            self.assertEqual(aln2, "bwa")
+            self.assertIn("bwa mem", msg2)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                b = generate_upstream_bundle(
+                    tmp,
+                    {
+                        "data_type": "clean",
+                        "target_env": "wsl",
+                        "aligner": "minibwa",
+                        "ref_path": r"D:\genome\Zea_mays_B73_v5.fa",
+                        "sample1_r1": r"D:\fq\wt_1.fq.gz",
+                        "sample1_r2": r"D:\fq\wt_2.fq.gz",
+                        "sample2_r1": r"D:\fq\mut_1.fq.gz",
+                        "sample2_r2": r"D:\fq\mut_2.fq.gz",
+                    },
+                )
+                self.assertEqual(b["effective_aligner"], "bwa")
+                self.assertIn('ALIGNER="bwa"', b["script_content"])
+                self.assertIn("REF_CHECK_MB >= 1000", b["script_content"])
+                self.assertIn("1500+REF_MB*25/10", b["script_content"])
+                self.assertNotIn("\r", b["script_content"])
+
+        with mock.patch("app.upstream_pipeline.estimate_reference_size_mb", return_value=373.0):
+            aln_rice, msg_rice = resolve_safe_aligner("auto", "NIP_MSU7.fa")
+            self.assertEqual(aln_rice, "minibwa")
+            self.assertIsNone(msg_rice)
+
+        static_dir = Path(__file__).resolve().parents[1] / "app" / "static"
+        html = (static_dir / "index.html").read_text(encoding="utf-8")
+        js = (static_dir / "app.js").read_text(encoding="utf-8") + "\n" + "\n".join(
+            p.read_text(encoding="utf-8") for p in sorted((static_dir / "modules").glob("*.js"))
+        )
+        self.assertIn('id="btn-genome-bind-custom"', html)
+        self.assertIn('<option value="auto" selected>', html)
+        self.assertIn("g-bind-local-btn", js)
+        self.assertIn("/bind-local", js)
+        self.assertIn('aligner === "auto"', js)
+
+
+class TestHotRestartAndCheckpointResume(unittest.TestCase):
+    def test_resume_recovers_instantly_when_outputs_already_complete(self):
+        from app.runner import JobManager
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            job_id = "20261214_180000_done96"
+            job_dir = os.path.join(runs_dir, job_id)
+            out_dir = os.path.join(job_dir, "out")
+            os.makedirs(os.path.join(out_dir, "phenotype"), exist_ok=True)
+            with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as fh:
+                json.dump({"n_variants_kept": 123, "candidate_regions": [{"chrom": "Chr1"}]}, fh)
+            with open(os.path.join(job_dir, "worker_result.json"), "w", encoding="utf-8") as fh:
+                json.dump({"n_variants_kept": 123}, fh)
+            with open(os.path.join(out_dir, "phenotype", "phenotype_summary.json"), "w", encoding="utf-8") as fh:
+                json.dump({"kpi": {"n_cloned_genes": 1}}, fh)
+
+            mgr = JobManager(project_root=str(root), runs_dir=runs_dir)
+            mgr._jobs[job_id] = {
+                "id": job_id,
+                "name": "stuck_at_96",
+                "mode": "mutmap",
+                "status": "running",
+                "stage": "multi_method",
+                "stage_label": "多算法验证",
+                "stage_states": {"multi_method": "running"},
+                "progress": 96,
+                "created_at": "2026-12-14 18:00:00",
+                "out_dir": out_dir,
+                "config": {"mode": "mutmap", "vcf_path": "x.vcf.gz"},
+            }
+
+            # Recovery requires a matching checkpoint and the expected tables.
+            from app.worker import _file_signature, _compute_stage_fingerprint
+            cfg = mgr._jobs[job_id]["config"]
+            cfg.update(vcf_path=str(root / "sample_data/demo_mutmap_plus.vcf.gz"), multi_method=False)
+            fp = _compute_stage_fingerprint(cfg["vcf_path"], cfg)
+            core = ("summary.json", "tables/snp_index.tsv", "tables/sliding_window.tsv")
+            candidates = ("candidates/candidate_variants.tsv", "candidates/candidate_regions.tsv")
+            for rel in (*core[1:], *candidates, "qc/qc_metrics.json", "tables/chrom_snp_index_stats.json",
+                        "tables/snp_index_sites_by_chrom.csv"):
+                f = Path(out_dir) / rel
+                f.parent.mkdir(exist_ok=True)
+                f.write_text('{"ok":true}' if rel.endswith(".json") else "CHR\tPOS\n1\t10\n",encoding="utf8")
+            ck = {"fingerprint": fp, "core_files": [_file_signature(Path(out_dir)/f) for f in core],
+                  "candidate_files": [_file_signature(Path(out_dir)/f) for f in candidates]}
+            (Path(out_dir)/".stage_checkpoints.json").write_text(json.dumps(ck))
+            (Path(job_dir)/"worker_result.json").write_text(json.dumps({"source_fingerprint":fp}))
+            res = mgr.resume_job(job_id)
+            self.assertTrue(res["recovered_instantly"])
+            self.assertEqual(res["job"]["status"], "completed")
+            self.assertEqual(res["job"]["progress"], 100)
+
+    def test_resume_skips_upstream_when_vcf_already_exists_and_reuses_work_dir(self):
+        from unittest import mock
+        from app.runner import JobManager
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            job_id = "20261214_180001_upres"
+            job_dir = os.path.join(runs_dir, job_id)
+            out_dir = os.path.join(job_dir, "out")
+            work_dir = os.path.join(tmp, "MutMapStudio_Work", job_id)
+            os.makedirs(out_dir, exist_ok=True)
+            os.makedirs(os.path.join(work_dir, "vcf"), exist_ok=True)
+
+            mgr = JobManager(project_root=str(root), runs_dir=runs_dir)
+            mgr._jobs[job_id] = {
+                "id": job_id,
+                "name": "maize_run",
+                "mode": "mutmap",
+                "status": "failed",
+                "stage": "prepare",
+                "stage_label": "运行失败",
+                "stage_states": {"prepare": "failed"},
+                "progress": 45,
+                "created_at": "2026-12-14 18:00:01",
+                "out_dir": out_dir,
+                "upstream_work_dir": work_dir,
+                "config": {"mode": "mutmap", "job_type": "fastq_wsl", "vcf_path": "s2.fq.gz"},
+            }
+
+            with mock.patch.object(mgr, "_run_worker_thread") as m_thr:
+                res1 = mgr.resume_job(job_id)
+                self.assertFalse(res1["recovered_instantly"])
+                self.assertEqual(res1["job"]["config"].get("resume_work_dir"), work_dir)
+                self.assertIsNone(res1["job"]["config"].get("resume_vcf_path"))
+                self.assertTrue(m_thr.called)
+
+                # Now simulate completed upstream VCF + index in work_dir/vcf
+                vcf_p = os.path.join(work_dir, "vcf", "maize.vcf.gz")
+                from app.worker import _upstream_input_stamp, _save_upstream_checkpoint
+                import shutil
+                shutil.copy2(root / "sample_data/demo_mutmap_plus.vcf.gz", vcf_p)
+                Path(vcf_p + ".tbi").write_bytes(b"index-test")
+                cfg = mgr._jobs[job_id]["config"]
+                for key in ("ref_path", "sample1_r1", "sample1_r2", "sample2_r1", "sample2_r2"):
+                    src = Path(tmp) / key
+                    src.write_text(key)
+                    cfg[key] = str(src)
+                self.assertIsNone(mgr._find_existing_upstream_vcf(mgr._jobs[job_id], job_dir))
+                (Path(job_dir) / "upstream").mkdir(exist_ok=True)
+                _save_upstream_checkpoint(job_dir, cfg, _upstream_input_stamp(cfg), vcf_p)
+                mgr._jobs[job_id]["status"] = "failed"
+                res2 = mgr.resume_job(job_id)
+                self.assertEqual(res2["job"]["config"].get("resume_vcf_path"), os.path.abspath(vcf_p))
+                self.assertEqual(res2["job"]["progress"], 76)
+
+    def test_resume_running_job_token_prevents_old_thread_overwrite_and_reports_idle(self):
+        import time
+        from unittest import mock
+        from app.runner import JobManager
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            job_id = "20261214_180002_tok"
+            out_dir = os.path.join(runs_dir, job_id, "out")
+            os.makedirs(out_dir, exist_ok=True)
+            mgr = JobManager(project_root=str(root), runs_dir=runs_dir)
+            mgr._jobs[job_id] = {
+                "id": job_id,
+                "name": "tok_test",
+                "mode": "mutmap",
+                "status": "running",
+                "stage": "prepare",
+                "stage_label": "运行中",
+                "stage_states": {"prepare": "running"},
+                "progress": 10,
+                "created_at": "2026-12-14 18:00:02",
+                "out_dir": out_dir,
+                "config": {"mode": "mutmap", "vcf_path": "a.vcf.gz"},
+            }
+            mgr._last_activity[job_id] = time.time() - 700
+            snap = mgr.get_job(job_id)
+            self.assertGreaterEqual(snap["idle_sec"], 699)
+            self.assertTrue(snap["can_resume"])
+
+            with mock.patch.object(mgr, "_run_worker_thread"):
+                mgr.resume_job(job_id)
+                new_tok = mgr._run_tokens[job_id]
+                # Stale worker attempt with old token must be ignored cleanly
+                mgr._run_worker_inner(job_id, os.path.dirname(out_dir), out_dir, os.path.join(os.path.dirname(out_dir), "payload.json"), run_token="stale_old_token")
+                self.assertEqual(mgr._run_tokens[job_id], new_tok)
+                self.assertEqual(mgr.get_job(job_id)["status"], "queued")
+
+    def test_upstream_fast_sh_persists_chunk_plan_and_frontend_resume_wired(self):
+        root = Path(__file__).resolve().parents[1]
+        sh = (root / "app" / "upstream_fast.sh").read_text(encoding="utf-8")
+        self.assertIn("PLAN_FILE=", sh)
+        self.assertNotIn('source "$PLAN_FILE"', sh)
+        self.assertIn('saved_plan+=("$_pl")', sh)
+        self.assertIn('mv -f -- "$PLAN_FILE.new" "$PLAN_FILE"', sh)
+        html = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
+        js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="btn-resume-job"', html)
+        self.assertIn('id="mon-stall-banner"', html)
+        self.assertIn("/resume", js)
+        self.assertIn("job-item-resume", js)
+
+
+class TestPerformanceSqliteKbAndGzip(unittest.TestCase):
+    def test_phenotype_kb_builds_and_reloads_from_sqlite_cache(self):
+        import time
+        from app.phenotype_linker import PhenotypeKnowledgeBase
+
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            os.makedirs(runs_dir, exist_ok=True)
+            kb1 = PhenotypeKnowledgeBase(project_root=str(root), runs_dir=runs_dir)
+            try:
+                st1 = kb1.get_status()
+                self.assertGreater(st1["total_builtin_genes"], 40000)
+                self.assertTrue(os.path.isfile(kb1.sqlite_cache_path))
+                hit1 = kb1.lookup("LOC_Os03g57940", "", "", preferred_species="rice")
+                self.assertIsNotNone(hit1)
+                self.assertIn("Hd16", hit1["symbol"] + " " + ",".join(hit1["aliases"]))
+            finally:
+                kb1.close()
+
+            t0 = time.perf_counter()
+            kb2 = PhenotypeKnowledgeBase(project_root=str(root), runs_dir=runs_dir)
+            try:
+                st2 = kb2.get_status()
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                self.assertTrue(kb2._use_sqlite)
+                self.assertEqual(st2["total_builtin_genes"], st1["total_builtin_genes"])
+                self.assertEqual(st2["rap_msu_pairs"], st1["rap_msu_pairs"])
+                self.assertLess(elapsed_ms, 500.0)
+
+                hit_msu = kb2.lookup("LOC_Os03g57940", "", "", preferred_species="rice")
+                hit_rap = kb2.lookup("Os03g0793500", "", "", preferred_species="rice")
+                hit_at = kb2.lookup("AT3G02260", "BIG", "", preferred_species="arabidopsis")
+                self.assertIsNotNone(hit_msu)
+                self.assertIsNotNone(hit_rap)
+                self.assertIsNotNone(hit_at)
+                self.assertEqual(hit_at["species"], "arabidopsis")
+            finally:
+                kb2.close()
+
+    def test_gzip_middleware_and_incremental_variant_pagination_wired(self):
+        from app.main import app as fastapi_app
+
+        mw_names = [getattr(m.cls, "__name__", "") for m in fastapi_app.user_middleware]
+        self.assertIn("GZipMiddleware", mw_names)
+
+        root = Path(__file__).resolve().parents[1]
+        js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8") + "\n" + (root / "app" / "static" / "modules" / "state.js").read_text(encoding="utf-8")
+        self.assertIn("variantPageLimit: 100", js)
+        self.assertIn("btn-variants-more", js)
+
+    def test_dialog_reentrancy_lock_and_subprocess_pipe_safety(self):
+        from unittest import mock
+        from app import win_dialog
+
+        root = Path(__file__).resolve().parents[1]
+        win_dialog_src = (root / "app" / "win_dialog.py").read_text(encoding="utf-8")
+        genome_hub_src = (root / "app" / "genome_hub.py").read_text(encoding="utf-8")
+        worker_src = (root / "app" / "worker.py").read_text(encoding="utf-8")
+
+        self.assertIn("stdin=subprocess.DEVNULL", win_dialog_src)
+        self.assertNotIn("stderr=subprocess.PIPE", genome_hub_src)
+        self.assertIn("stdin=subprocess.DEVNULL", genome_hub_src)
+        self.assertIn("stdout=subprocess.DEVNULL", genome_hub_src)
+        self.assertIn("bash_command(distro, wsl_exe)", worker_src)
+        self.assertIn("print(line, flush=True)", worker_src)
+        self.assertNotIn("tmp_script=", worker_src)
+        self.assertIn("stdin=subprocess.PIPE", worker_src)
+        self.assertIn("_feed_script", worker_src)
+        self.assertIn("stderr=subprocess.STDOUT", worker_src)
+
+        acquired = win_dialog._DIALOG_LOCK.acquire(blocking=False)
+        self.assertTrue(acquired)
+        try:
+            with mock.patch("app.win_dialog.subprocess.run") as run_mock:
+                self.assertIsNone(win_dialog.open_native_file_dialog("vcf"))
+                self.assertEqual(win_dialog.open_native_multi_file_dialog(), [])
+                run_mock.assert_not_called()
+        finally:
+            win_dialog._DIALOG_LOCK.release()
+
+
+class TestMutMapPlusChromStatsAndVcfMemory(unittest.TestCase):
+    def test_mutmap_plus_negative_delta_significance_peaks_and_filtering(self):
+        from app.chrom_stats import (
+            build_chrom_snp_index_stats,
+            export_filtered_chrom_sites_csv,
+            query_chrom_sites,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tables_dir = os.path.join(tmp, "tables")
+            os.makedirs(tables_dir, exist_ok=True)
+            with open(os.path.join(tables_dir, "snp_index.tsv"), "w", encoding="utf-8") as fh:
+                fh.write("chr1\t100\tsnp\tHIGH\t40\t0.8000\t0.5000\t-0.9500\n")
+                fh.write("chr1\t200\tsnp\tLOW\t35\t0.8000\t0.5000\t0.2000\n")
+            with open(os.path.join(tables_dir, "sliding_window.tsv"), "w", encoding="utf-8") as fh:
+                fh.write("chr1\t100\t0.8000\t0.5000\t-0.9500\n")
+                fh.write("chr1\t200\t0.8000\t0.5000\t0.2000\n")
+
+            stats = build_chrom_snp_index_stats(tmp, mode="mutmap_plus")
+            self.assertEqual(stats["total"]["n_p99"], 1)
+            self.assertEqual(stats["total"]["n_p95"], 1)
+            self.assertEqual(stats["chroms"][0]["peak_win_index"], -0.95)
+            self.assertEqual(stats["total"]["peak_win_index"], -0.95)
+
+            q = query_chrom_sites(tmp, mode="mutmap_plus", min_index=0.8)
+            self.assertEqual(q["total"], 1)
+            self.assertEqual(q["items"][0]["pos"], 100)
+            self.assertEqual(q["items"][0]["sig"], "p99")
+            self.assertEqual(q["items"][0]["snp_index"], -0.95)
+
+            _, csv_bytes = export_filtered_chrom_sites_csv(tmp, mode="mutmap_plus", min_index=0.8)
+            csv_txt = csv_bytes.decode("utf-8-sig")
+            self.assertIn("chr1,100,", csv_txt)
+            self.assertNotIn("chr1,200,", csv_txt)
+
+            # Standard MutMap must remain one-sided (negative values stay non-significant)
+            out_std = os.path.join(tmp, "std")
+            os.makedirs(os.path.join(out_std, "tables"), exist_ok=True)
+            with open(os.path.join(out_std, "tables", "snp_index.tsv"), "w", encoding="utf-8") as fh:
+                fh.write("chr1\t100\tsnp\tHIGH\t40\t0.8000\t0.5000\t-0.9500\n")
+            std_stats = build_chrom_snp_index_stats(out_std, mode="mutmap")
+            self.assertEqual(std_stats["total"]["n_p99"], 0)
+            self.assertEqual(std_stats["total"]["n_p95"], 0)
+
+    def test_extract_vcf_site_meta_filters_target_keys_and_early_exits(self):
+        from app.chrom_stats import _extract_vcf_site_meta
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vcf_path = os.path.join(tmp, "many.vcf")
+            with open(vcf_path, "w", encoding="utf-8") as fh:
+                fh.write("##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
+                for i in range(1, 2001):
+                    fh.write(f"chr1\t{i * 10}\t.\tA\tG\t50\tPASS\tANN=G|missense_variant|MODERATE|GENE{i}|GENE{i}|transcript|t1|protein_coding|1/1|c.1A>G|p.Lys1Arg\n")
+
+            meta = _extract_vcf_site_meta(vcf_path, target_keys={("chr1", 200), ("chr1", 500)})
+            self.assertEqual(len(meta), 2)
+            self.assertEqual(meta[("chr1", 200)]["gene"], "GENE20")
+            self.assertEqual(meta[("chr1", 500)]["gene"], "GENE50")
+            self.assertEqual(_extract_vcf_site_meta(vcf_path, target_keys=set()), {})
+
+
+class TestV137ReliabilityAndPerformance(unittest.TestCase):
+    def test_discover_reusable_wt_bams_supports_dict_and_list_jobs_json(self):
+        from app.upstream_pipeline import discover_reusable_wt_bams
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = os.path.join(tmp, "runs")
+            job_id = "20261214_120000_dict01"
+            bam_dir = os.path.join(runs_dir, job_id, "upstream", "work", "bam")
+            os.makedirs(bam_dir, exist_ok=True)
+            bam_path = os.path.join(bam_dir, "WT_Nip_cultivar.markdup.bam")
+            with open(bam_path, "wb") as fh:
+                fh.write(b"BAM\x01" + b"\x00" * 2048)
+
+            with open(os.path.join(runs_dir, "jobs.json"), "w", encoding="utf-8") as fh:
+                json.dump({
+                    job_id: {
+                        "id": job_id,
+                        "name": "Rice Dict Job",
+                        "config": {"ref_path": r"E:\ref\NIP_MSU7.fa", "sample1_r1": r"E:\fq\WT_1.fq.gz"},
+                    }
+                }, fh)
+            found = discover_reusable_wt_bams(runs_dir)
+            hit = next((x for x in found if x["job_id"] == job_id), None)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["job_name"], "Rice Dict Job")
+            self.assertEqual(hit["ref_name"], "NIP_MSU7.fa")
+
+    def test_upstream_fast_sh_has_m5_refdict_and_no_crlf(self):
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / "app" / "upstream_fast.sh").read_bytes()
+        self.assertEqual(raw.count(b"\r"), 0)
+        sh = raw.decode("utf-8")
+        self.assertIn("samtools dict", sh)
+        self.assertIn(".refdict", sh)
+        self.assertIn("M5:", sh)
+
+    def test_candidate_variants_server_pagination_and_full_export_beyond_2000(self):
+        from app.chrom_stats import export_filtered_candidate_variants_csv, query_candidate_variants
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cand_dir = os.path.join(tmp, "candidates")
+            os.makedirs(cand_dir, exist_ok=True)
+            tsv_path = os.path.join(cand_dir, "candidate_variants.tsv")
+            with open(tsv_path, "w", encoding="utf-8") as fh:
+                fh.write("CHROM\tPOSI\tREF\tALT\tIMPACT\tGENE\n")
+                for i in range(1, 2301):
+                    imp = "HIGH" if i % 10 == 0 else "MODERATE"
+                    fh.write(f"chr1\t{i * 100}\tG\tA\t{imp}\tLOC_Os01g{i:05d}\n")
+
+            p1 = query_candidate_variants(tmp, page=1, page_size=100)
+            self.assertEqual(p1["total"], 2300)
+            self.assertEqual(p1["total_unfiltered"], 2300)
+            self.assertEqual(p1["total_pages"], 23)
+            self.assertEqual(len(p1["items"]), 100)
+
+            p_high = query_candidate_variants(tmp, impact="HIGH", page=2, page_size=100)
+            self.assertEqual(p_high["total"], 230)
+            self.assertEqual(len(p_high["items"]), 100)
+
+            _, csv_bytes = export_filtered_candidate_variants_csv(tmp, impact="ALL")
+            lines = [ln for ln in csv_bytes.decode("utf-8-sig").splitlines() if ln.strip()]
+            self.assertEqual(len(lines), 2301)
+
+    def test_runner_vcf_semaphore_warnings_and_single_report_write(self):
+        from app.runner import JobManager
+        from app.summary_report import write_cloning_summary_report
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = JobManager(project_root=str(Path(__file__).resolve().parents[1]), runs_dir=tmp)
+            self.assertEqual(mgr._vcf_sem._value, 1)
+            self.assertIs(mgr._vcf_sem, mgr._heavy_sem)
+
+            job_dir = os.path.join(tmp, "job1")
+            out_dir = os.path.join(job_dir, "out")
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(job_dir, "worker_result.json"), "w", encoding="utf-8") as fh:
+                json.dump({"warnings": [{"module": "multi_method", "message": "mock warn"}]}, fh)
+            job = {"id": "job1", "mode": "mutmap", "out_dir": out_dir, "warnings": []}
+            mgr._enrich_completed_job_unlocked(job, out_dir)
+            self.assertEqual(job["health"], "warning")
+            self.assertEqual(job["warning_count"], 1)
+
+            from unittest import mock
+            with mock.patch("app.summary_report.build_cloning_summary_report_html") as build_mock:
+                out_p = write_cloning_summary_report({}, out_dir, lang="zh", html_text="<html>cached</html>")
+                build_mock.assert_not_called()
+                self.assertTrue(os.path.isfile(out_p))
+                self.assertEqual(os.path.basename(out_p), "report.html")
+                self.assertFalse(os.path.isfile(os.path.join(out_dir, "cloning_report.zh.html")))
+
+    def test_extract_fasta_region_caches_gzipped_chromosome(self):
+        import gzip
+        from unittest import mock
+        from app import primer_designer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fa_gz = os.path.join(tmp, "ref.fa.gz")
+            with gzip.open(fa_gz, "wt", encoding="utf-8") as fh:
+                fh.write(">chr1\n" + ("ACGT" * 50) + "\n")
+            primer_designer._GZ_CHROM_CACHE.clear()
+            s1, _, _, _ = primer_designer.extract_fasta_region(fa_gz, "chr1", 1, 20)
+            with mock.patch("app.primer_designer.gzip.open", side_effect=AssertionError("should hit cache")):
+                s2, _, _, _ = primer_designer.extract_fasta_region(fa_gz, "chr1", 21, 40)
+            self.assertEqual(len(s1), 20)
+            self.assertEqual(len(s2), 20)
+
+    def test_detect_upstream_env_negative_cache_and_v137_wiring(self):
+        from unittest import mock
+        from app import upstream_pipeline
+
+        upstream_pipeline.invalidate_upstream_env_cache()
+        with mock.patch("app.upstream_pipeline.shutil.which", return_value=None):
+            r1 = upstream_pipeline.detect_upstream_env(conda_env="test_neg_cache")
+            self.assertFalse(r1["can_run_wsl"])
+            self.assertFalse(r1["cached"])
+            r2 = upstream_pipeline.detect_upstream_env(conda_env="test_neg_cache")
+            self.assertTrue(r2["cached"])
+            r3 = upstream_pipeline.detect_upstream_env(conda_env="test_neg_cache", force_refresh=True)
+            self.assertFalse(r3["cached"])
+
+        root = Path(__file__).resolve().parents[1]
+        main_src = (root / "app" / "main.py").read_text(encoding="utf-8")
+        worker_src = (root / "app" / "worker.py").read_text(encoding="utf-8")
+        bsa_src = (root / "app" / "bsa_algorithms.py").read_text(encoding="utf-8")
+        app_js = (root / "app" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("allow_origin_regex", main_src)
+        self.assertNotIn('allow_origins=["*"]', main_src)
+        self.assertIn(".stage_checkpoints.json", worker_src)
+        self.assertIn("已扫描 {n_scanned:,} 条 VCF 记录", bsa_src)
+        self.assertIn("dataset.pendingSrc", app_js)
+        api_js = (Path(__file__).resolve().parents[1] / "app" / "static" / "modules" / "api.js").read_text(encoding="utf-8")
+        self.assertIn("AbortController", app_js + "\n" + api_js)
+
+    def test_job_folder_named_after_mutant_file_and_url_safe(self):
+        import sys
+        from unittest import mock
+        from app.runner import JobManager, derive_job_folder_prefix
+        from app.upstream_pipeline import choose_upstream_work_dir
+
+        self.assertEqual(
+            derive_job_folder_prefix({"sample2_r1": r"E:\data\SRR12442711_1.fastq.gz"}),
+            "SRR12442711",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({"sample2_r1": r"D:\rice\SC247_R1.clean.fq.gz"}),
+            "SC247",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({"vcf_path": r"D:\vcf\SC247_vs_10079.vcf.gz"}),
+            "SC247_vs_10079",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({"vcf_path": "mutmap_input.vcf.gz", "sample2_name": "M12_dwarf"}),
+            "M12_dwarf",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({"sample2_r1": r"D:\水稻\矮秆突变体_R1.clean.fq.gz"}),
+            "矮秆突变体",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({"vcf_path": r"D:\tmp\CON.vcf.gz"}),
+            "mut_CON",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({
+                "sample2_r1": r"E:\data\son1_MutBulk_R1.fq.gz",
+                "ref_path": r"D:\genome\Arabidopsis_TAIR10\Arabidopsis_TAIR10.fa",
+            }),
+            "Arabidopsis_son1_MutBulk",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({
+                "sample2_r1": r"E:\data\248-0_R1.fq.gz",
+                "ref_path": r"D:\genome\NIP_MSU7\NIP_MSU7.fa",
+            }),
+            "Rice_248-0",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({"vcf_path": r"D:\vcf\248-0_vs_10079.NIP_MSU7.vcf.gz"}),
+            "Rice_248-0_vs_10079.NIP_MSU7",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({
+                "sample2_r1": r"E:\data\M1_R1.fq.gz",
+                "ref_path": r"D:\ref\Zea_mays_B73_v5.fa",
+            }),
+            "Maize_M1",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({
+                "sample2_r1": r"E:\data\Arabidopsis_son1_R1.fq.gz",
+                "ref_path": r"D:\genome\Arabidopsis_TAIR10\Arabidopsis_TAIR10.fa",
+            }),
+            "Arabidopsis_son1",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({
+                "sample2_r1": r"E:\data\M1_R1.fq.gz",
+                "ref_path": r"D:\ref\Strawberry_v4.fa",
+            }),
+            "Strawberry_v4_M1",
+        )
+        self.assertEqual(
+            derive_job_folder_prefix({
+                "sample2_r1": r"E:\data\M1_R1.fq.gz",
+                "ref_path": r"D:\demo\mutmap_ref.fasta",
+            }),
+            "M1",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jm = JobManager(project_root=tmp, runs_dir=tmp)
+            with mock.patch.object(jm, "_run_worker_thread", return_value=None):
+                j1 = jm.create_and_start_job({
+                    "mode": "mutmap",
+                    "job_type": "fastq_wsl",
+                    "sample2_r1": r"E:\data\SRR12442711_1.fastq.gz",
+                    "vcf_path": "SRR12442711_1.fastq.gz",
+                })
+                j2 = jm.create_and_start_job({
+                    "mode": "mutmap",
+                    "job_type": "fastq_wsl",
+                    "sample2_r1": r"E:\data\SRR12442711_1.fastq.gz",
+                    "vcf_path": "SRR12442711_1.fastq.gz",
+                })
+                j_cn = jm.create_and_start_job({
+                    "mode": "mutmap",
+                    "job_type": "fastq_wsl",
+                    "sample2_r1": r"D:\水稻\矮秆突变体_R1.clean.fq.gz",
+                    "vcf_path": "矮秆突变体_R1.clean.fq.gz",
+                })
+                j_sp = jm.create_and_start_job({
+                    "mode": "mutmap",
+                    "job_type": "fastq_wsl",
+                    "sample2_r1": r"E:\data\son1_MutBulk_R1.fq.gz",
+                    "ref_path": r"D:\genome\Arabidopsis_TAIR10\Arabidopsis_TAIR10.fa",
+                    "vcf_path": "son1_MutBulk_R1.fq.gz",
+                })
+
+            self.assertTrue(j1["id"].startswith("SRR12442711_"))
+            self.assertNotEqual(j1["id"], j2["id"])
+            self.assertTrue(os.path.isdir(j1["out_dir"]))
+            self.assertTrue(os.path.isdir(j2["out_dir"]))
+            self.assertTrue(j_cn["id"].startswith("矮秆突变体_"))
+            self.assertTrue(j_sp["id"].startswith("Arabidopsis_son1_MutBulk_"))
+
+            plots_dir = os.path.join(j_cn["out_dir"], "plots")
+            os.makedirs(plots_dir, exist_ok=True)
+            with open(os.path.join(plots_dir, "snp_index_manhattan.png"), "wb") as fh:
+                fh.write(b"PNG")
+            res_cn = jm.get_job_results(j_cn["id"])
+            self.assertIsNotNone(res_cn)
+            self.assertTrue(res_cn["summary_report_url"].startswith("/api/jobs/%E7%9F%AE%E7%A7%86%E7%AA%81%E5%8F%98%E4%BD%93_"))
+            self.assertTrue(res_cn["plots"][0]["url"].startswith("/runs/%E7%9F%AE%E7%A7%86%E7%AA%81%E5%8F%98%E4%BD%93_"))
+
+            for test_jid in (j1["id"], j_cn["id"]):
+                safe_d = jm._safe_job_dirname(test_jid)
+                self.assertEqual(safe_d, test_jid)
+                if sys.platform == "win32":
+                    drv = os.path.splitdrive(os.path.abspath(tmp))[0]
+                    if drv:
+                        chosen, _ = choose_upstream_work_dir(
+                            default_work_dir=os.path.join(tmp, test_jid, "upstream", "work"),
+                            job_id=test_jid,
+                            preferred_drive=drv,
+                        )
+                        self.assertEqual(os.path.basename(chosen), safe_d)
+                        self.assertTrue(jm._is_safe_work_dir(chosen, test_jid))
+
+    def test_unified_report_html_and_interactive_viewer_migration(self):
+        from app.runner import JobManager
+        from app.summary_report import (
+            CLONING_REPORT_MARKER,
+            is_cloning_summary_html,
+            write_cloning_summary_report,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jm = JobManager(project_root=tmp, runs_dir=tmp)
+            bsa_out = os.path.join(tmp, "SC247_job", "out")
+            cmp_out = os.path.join(tmp, "CMP_job", "out")
+            os.makedirs(bsa_out, exist_ok=True)
+            os.makedirs(cmp_out, exist_ok=True)
+
+            legacy_raw = "<html><body>raw mutmap zoom plot</body></html>"
+            with open(os.path.join(bsa_out, "report.html"), "w", encoding="utf-8") as fh:
+                fh.write(legacy_raw)
+
+            bsa_res = {
+                "job": {"id": "SC247_job", "name": "SC247_MutMap", "mode": "mutmap", "out_dir": bsa_out},
+                "summary": {"n_variants_kept": 2044, "n_windows": 3472},
+                "filter_summary": [
+                    {"stage": "total_vcf_records", "count": "24580", "percent": "100.0"},
+                    {"stage": "kept_variants", "count": "2044", "percent": "8.3"},
+                    {"stage": "kept_snps", "count": "1908", "percent": "7.8"},
+                    {"stage": "kept_indels", "count": "136", "percent": "0.6"},
+                ],
+                "candidate_regions": [],
+                "candidate_variants": [],
+            }
+            write_cloning_summary_report(bsa_res, bsa_out, lang="zh")
+            write_cloning_summary_report(bsa_res, bsa_out, lang="zh")
+
+            iv_path = os.path.join(bsa_out, "interactive_viewer.html")
+            rep_path = os.path.join(bsa_out, "report.html")
+            self.assertTrue(os.path.isfile(iv_path))
+            with open(iv_path, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), legacy_raw)
+
+            self.assertFalse(os.path.exists(os.path.join(bsa_out, "cloning_report.html")))
+            self.assertFalse(os.path.exists(os.path.join(bsa_out, "cloning_report.zh.html")))
+            for p in (rep_path,):
+                self.assertTrue(is_cloning_summary_html(p))
+                with open(p, "r", encoding="utf-8") as fh:
+                    txt = fh.read()
+                self.assertIn(CLONING_REPORT_MARKER, txt)
+                self.assertIn("kpi-grid", txt)
+                self.assertIn("btn-open-interactive-viewer", txt)
+                self.assertIn('href="interactive_viewer.html"', txt)
+                self.assertIn('data-server-viewer-url="/runs/SC247_job/out/interactive_viewer.html"', txt)
+
+            jm._jobs["SC247_job"] = {"id": "SC247_job", "mode": "mutmap", "out_dir": bsa_out}
+            got_bsa = jm.get_job_results("SC247_job")
+            self.assertEqual(got_bsa["report_url"], "/runs/SC247_job/out/interactive_viewer.html")
+
+            cmp_res = {
+                "job": {"id": "CMP_job", "name": "CMP", "mode": "compare", "out_dir": cmp_out},
+                "compare": {"kpi": {"n_variants": 10, "n_snps": 9, "n_indels": 1, "n_mutated_genes": 4, "n_coding_genes": 2, "n_high_variants": 1, "n_high_genes": 1, "n_moderate_variants": 1, "n_hom": 8, "n_het": 2}},
+            }
+            write_cloning_summary_report(cmp_res, cmp_out, lang="zh")
+            self.assertTrue(is_cloning_summary_html(os.path.join(cmp_out, "report.html")))
+            jm._jobs["CMP_job"] = {"id": "CMP_job", "mode": "compare", "out_dir": cmp_out}
+            got_cmp = jm.get_job_results("CMP_job")
+            self.assertIsNone(got_cmp["report_url"])
+
+    def test_bwa_mem_progress_parser_in_upstream_fast_sh(self):
+        root = Path(__file__).resolve().parents[1]
+        sh_bytes = (root / "app" / "upstream_fast.sh").read_bytes()
+        self.assertNotIn(b"\r", sh_bytes)
+        sh_text = sh_bytes.decode("utf-8")
+        self.assertIn(r"/\[M::process\] read [0-9]+ sequences \([0-9]+ bp\)/", sh_text)
+        self.assertIn(r"match($0, /\(([0-9]+) bp\)/)", sh_text)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,3 @@
+##gff-version 3
+Chr1	MSU7	gene	800	1400	.	+	.	ID=LOC_Os09g26999;Name=OsDEP1
+Chr2	MSU7	gene	1000	1600	.	+	.	ID=LOC_Os06g04200;Name=OsWx

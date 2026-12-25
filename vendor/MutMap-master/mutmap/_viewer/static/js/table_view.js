@@ -80,6 +80,21 @@
     });
   }
 
+  function lookupGeneMeta(gene, dataset) {
+    const map = dataset && dataset.geneMeta;
+    if (!map || !gene) return null;
+    const raw = String(gene).trim();
+    if (!raw) return null;
+    const clean = raw.replace(/^(?:gene|transcript|mrna|cds|exon):/i, "").replace(/(?:\.\d+|_T\d+|-\d+)$/i, "").toUpperCase();
+    return map[clean] || map[raw.toUpperCase()] || null;
+  }
+
+  function parseAaPos(hgvsP) {
+    if (!hgvsP) return null;
+    const m = String(hgvsP).match(/(\d+)/);
+    return m ? Number(m[1]) : null;
+  }
+
   function getVisibleVariants(filtered, dataset, state) {
     const q = (state.search || "").trim().toLowerCase();
     const out = [];
@@ -106,7 +121,9 @@
         if (v.pos < state.zoomRange[0] || v.pos > state.zoomRange[1]) continue;
       }
       if (q) {
-        const hay = `${v.chrom}:${v.pos} ${v.gene} ${v.effect} ${v.hgvsC} ${v.hgvsP} ${v.impact || ""} ${v.ref}/${v.alt}`.toLowerCase();
+        const gm = lookupGeneMeta(v.gene, dataset);
+        const domText = gm && Array.isArray(gm.dom) ? gm.dom.map((d) => `${d[0] || ""} ${d[1] || ""} ${d[2] || ""}`).join(" ") : "";
+        const hay = `${v.chrom}:${v.pos} ${v.gene} ${v.effect} ${v.hgvsC} ${v.hgvsP} ${v.impact || ""} ${v.ref}/${v.alt} ${gm?.desc || ""} ${gm?.u || ""} ${domText}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       out.push(v);
@@ -171,6 +188,38 @@
       const alleleTxt = v.ref && v.alt ? `${esc(v.ref)}→${esc(v.alt)}` : esc(v.variant);
       const effTxt = v.hgvsP ? `${esc(v.effect || "")} (${esc(v.hgvsP)})` : esc(v.effect || "intergenic/unannotated");
       const isSel = state.selectedVariant && state.selectedVariant.chrom === v.chrom && state.selectedVariant.pos === v.pos;
+      const gm = lookupGeneMeta(v.gene, dataset);
+      let extraLine = "";
+      if (gm) {
+        const posAa = parseAaPos(v.hgvsP);
+        const doms = Array.isArray(gm.dom) ? gm.dom : [];
+        const isTrunc = impSafe === "HIGH" || /[*]|fs/i.test(v.hgvsP || "");
+        const hits = posAa
+          ? doms.filter((d) => posAa >= d[3] && posAa <= d[4] || (isTrunc && posAa <= d[4]))
+          : [];
+        const pills = [];
+        if (gm.cloned && gm.cloned.sym) {
+          pills.push(`<span class="cloned-pill" title="${esc(gm.cloned.cat || "")}">★ ${esc(gm.cloned.sym)}</span>`);
+        }
+        if (hits.length) {
+          const h0 = hits[0];
+          const did = h0[1] || h0[0] || "";
+          pills.push(`<span class="domain-hit-pill" title="${esc(`${h0[2]} (${h0[3]}–${h0[4]} aa)`) }">⚡ ${esc(h0[2])}${did ? ` (${esc(did)})` : ""}</span>`);
+        } else if (doms.length) {
+          for (const d of doms.slice(0, 2)) {
+            const did = d[1] || d[0] || "";
+            pills.push(`<span class="domain-pill" title="${esc(`${d[2]} (${d[3]}–${d[4]} aa)`) }">${esc(d[2])}${did ? ` (${esc(did)})` : ""}</span>`);
+          }
+          if (doms.length > 2) pills.push(`<span class="domain-pill">+${doms.length - 2}</span>`);
+        }
+        const descHtml = gm.desc
+          ? `<div class="cand-prot-desc" title="${esc(gm.desc)}">${esc(gm.desc)}</div>`
+          : "";
+        const pillsHtml = pills.length ? `<div class="cand-dom-pills">${pills.join("")}</div>` : "";
+        if (descHtml || pillsHtml) {
+          extraLine = `<div class="cand-line3">${descHtml}${pillsHtml}</div>`;
+        }
+      }
 
       return `<div class="cand-item ${isSel ? "is-selected" : ""}" data-row-idx="${start + idx}">
         <div class="cand-line1">
@@ -187,6 +236,7 @@
           <span class="mono">${esc(v.chrom)}:${fmtNum(v.pos)} · ${alleleTxt}</span>
           <span>${effTxt} · <span class="mono">${dpStr}</span></span>
         </div>
+        ${extraLine}
       </div>`;
     }).join("");
 
@@ -206,5 +256,7 @@
     renderCandidateList,
     isVariantSig,
     variantMetricVal,
+    lookupGeneMeta,
+    parseAaPos,
   };
 })(typeof window !== "undefined" ? window : globalThis);

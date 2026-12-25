@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 import csv
 from datetime import datetime
 import gzip
@@ -25,6 +26,7 @@ import math
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -37,15 +39,37 @@ from app.kb_builder import (
     build_kb_from_raw,
     classify_trait_categories,
 )
+from app.trait_constants import TRAIT_CATEGORIES, TRAIT_CAT_MAP
 
-TRAIT_CATEGORIES: list[dict[str, str]] = [
-    {"id": cid, "label_zh": zh, "label_en": en}
-    for cid, zh, en, _kws in TRAIT_CATEGORY_RULES
-] + [
-    {"id": "other_cloned", "label_zh": "其他已克隆功能基因", "label_en": "Other Cloned Genes"},
-]
+_SPECIES_EN_MAP = {
+    "rice": "Rice",
+    "arabidopsis": "Arabidopsis",
+    "maize": "Maize",
+    "tomato": "Tomato",
+    "soybean": "Soybean",
+    "wheat": "Wheat",
+    "rapeseed": "Rapeseed",
+    "cabbage": "Chinese Cabbage",
+    "cotton": "Cotton",
+    "barley": "Barley",
+    "sorghum": "Sorghum",
+    "foxtail": "Foxtail Millet",
+    "peanut": "Peanut",
+    "potato": "Potato",
+    "pepper": "Pepper",
+    "cucumber": "Cucumber",
+    "watermelon": "Watermelon",
+    "custom": "Custom Crop",
+    "crop": "General Crop",
+}
 
-TRAIT_CAT_MAP: dict[str, dict[str, str]] = {c["id"]: c for c in TRAIT_CATEGORIES}
+
+def _species_label_en(sp: str) -> str:
+    low = (sp or "").strip().lower()
+    return _SPECIES_EN_MAP.get(low, sp.title() if sp else "Crop")
+
+
+# TRAIT_CATEGORIES 与 TRAIT_CAT_MAP 已统一定义于 app.trait_constants（顶部已导入 re-export）
 
 BUILTIN_SOURCES = {
     "FunRiceGenes",
@@ -87,6 +111,8 @@ CUSTOM_TEMPLATE_CSV = (
 
 _RAP_TX_RE = re.compile(r"^(Os\d{2})[tTgG](\d{7})(?:[-.]\d+)?$", re.IGNORECASE)
 _MSU_RE = re.compile(r"^(LOC_Os\d{2}g\d{5})(?:\.\d+)?$", re.IGNORECASE)
+_EMBEDDED_MSU_RE = re.compile(r"(LOC_Os\d{2}g\d{5})(?:\.\d+)?", re.IGNORECASE)
+_EMBEDDED_RAP_RE = re.compile(r"(?:^|[^A-Za-z0-9_])(Os\d{2})[tTgG](\d{7})(?:[-.]\d+)?(?:$|[^A-Za-z0-9_])", re.IGNORECASE)
 _AT_RE = re.compile(r"^(AT[1-5CM]G\d{5})(?:\.\d+)?$", re.IGNORECASE)
 _ZM_EB_RE = re.compile(r"^(Zm00001eb\d+)(?:_[TtPp]\d+)?$", re.IGNORECASE)
 _ZM_V4_RE = re.compile(r"^(?:ZEAMMB73_)?(Zm00001d\d+)(?:_[TtPp]\d+)?$", re.IGNORECASE)
@@ -95,6 +121,9 @@ _SOLYC_RE = re.compile(r"^(Solyc\d{2}g\d{6})(?:\.\d+)*$", re.IGNORECASE)
 _GLYMA_DOT_RE = re.compile(r"^(?:glyma\.Wm82\.gnm\d+\.ann\d+\.)?Glyma[._](\d{2}G\d{6})(?:\.\d+)*$", re.IGNORECASE)
 _GLYMA_V1_RE = re.compile(r"^(Glyma\d{2}g\d{4,6})(?:\.\d+)*$", re.IGNORECASE)
 _SOYZH_RE = re.compile(r"^(SoyZH13_\d{2}G\d{6})(?:\.\d+)*$", re.IGNORECASE)
+_ARAHY_PREFIX_RE = re.compile(r"^arahy\.Tifrunner\.gnm\d+\.ann\d+\.", re.IGNORECASE)
+_SOLTU_PREFIX_RE = re.compile(r"^soltu\.DM\.v\d+\.", re.IGNORECASE)
+_SOBIC_RE = re.compile(r"^Sobic\.(\d{3})G(\d{6})(?:\.\d+)*$", re.IGNORECASE)
 _NATURAL_RE = re.compile(r"(\d+)")
 
 
@@ -110,9 +139,12 @@ def _species_label_zh(species: str) -> str:
     extra = {
         "wheat": "小麦",
         "rapeseed": "油菜",
+        "cabbage": "白菜",
         "cotton": "棉花",
         "barley": "大麦",
         "sorghum": "高粱",
+        "foxtail": "谷子",
+        "peanut": "花生",
         "potato": "马铃薯",
         "pepper": "辣椒",
         "cucumber": "黄瓜",
@@ -128,7 +160,14 @@ def _infer_species_from_id(token: str) -> str:
     t = (token or "").strip()
     if not t:
         return ""
-    if _MSU_RE.match(t) or _RAP_TX_RE.match(t) or t.upper().startswith("OSR498"):
+    t = _ARAHY_PREFIX_RE.sub("", t)
+    t = _SOLTU_PREFIX_RE.sub("", t)
+    if (
+        _MSU_RE.match(t)
+        or _RAP_TX_RE.match(t)
+        or re.match(r"^BGIOSGA", t, re.IGNORECASE)
+        or re.match(r"^OS(?:ZH11|9311|R498|ZS97|MH63|KY131|NIP|IR64|N22|AZU|AZUCENA)[G_0-9]", t, re.IGNORECASE)
+    ):
         return "rice"
     if _AT_RE.match(t):
         return "arabidopsis"
@@ -138,6 +177,29 @@ def _infer_species_from_id(token: str) -> str:
         return "tomato"
     if _GLYMA_DOT_RE.match(t) or _GLYMA_V1_RE.match(t) or _SOYZH_RE.match(t):
         return "soybean"
+    tu = t.upper()
+    if tu.startswith(("TRAESCS", "TRAES")):
+        return "wheat"
+    if tu.startswith("HORVU"):
+        return "barley"
+    if tu.startswith(("SORBI_", "SOBIC.")):
+        return "sorghum"
+    if tu.startswith(("SETIT_", "SEITA.")):
+        return "foxtail"
+    if re.match(r"^BNA[AC]\d{2}G", tu) or re.match(r"^BNA[AC]NNG", tu):
+        return "rapeseed"
+    if re.match(r"^BRA\d{6}", tu) or re.match(r"^BRAA\d{2}G", tu):
+        return "cabbage"
+    if tu.startswith("CSA"):
+        return "cucumber"
+    if tu.startswith(("PGSC0003DMG", "SOLTU.")):
+        return "potato"
+    if re.match(r"^CA\d{2}G", tu) or tu.startswith(("CAPANA", "T459_")):
+        return "pepper"
+    if tu.startswith("ARAHY."):
+        return "peanut"
+    if tu.startswith(("GHIR_", "GORAI.")) or re.match(r"^GH_[AD]", tu):
+        return "cotton"
     return ""
 
 
@@ -195,9 +257,27 @@ def _normalize_gene_token(raw: str) -> tuple[str, str, str]:
     if m_sz:
         return m_sz.group(1).upper(), "", ""
 
+    s = _ARAHY_PREFIX_RE.sub("", s)
+    s = _SOLTU_PREFIX_RE.sub("", s)
+    m_sobic = _SOBIC_RE.match(s)
+    if m_sobic:
+        return f"SORBI_3{m_sobic.group(1)}G{m_sobic.group(2)}", "", ""
+
     # 通用转录本版本号剥离（如 TraesCS4B02G043100.1 / gene-1）
-    base = re.sub(r"(_[TtPp]\d+|(?:\.\d+)+|-\d+)$", "", s)
+    base = re.sub(r"(-mRNA-\d+|_[TtPp]\d+|(?:\.\d+)+|-\d+)$", "", s)
     return base.upper(), "", ""
+
+
+def _clean_link_gene_id(raw: str) -> str:
+    """剥离 GFF 前缀与转录本版本号但保留基因 ID 原始大小写（供大小写敏感外链使用）。"""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if ":" in s and s.split(":", 1)[0].lower() in ("gene", "transcript", "mrna", "cds", "tair", "araport", "ensembl"):
+        s = s.split(":", 1)[1].strip()
+    s = re.split(r"[,;\s]+", s)[0].strip()
+    s = re.sub(r"(-mRNA-\d+|_[TtPp]\d+|\.\d+|-\d+)$", "", s, flags=re.IGNORECASE)
+    return s.strip()
 
 
 def _build_external_links(
@@ -210,7 +290,7 @@ def _build_external_links(
 ) -> list[dict[str, str]]:
     """根据物种与标准基因编号生成权威克隆基因数据库直达外链。"""
     links: list[dict[str, str]] = []
-    gid = (locus_id or gene_id or "").strip()
+    gid = _clean_link_gene_id(locus_id or gene_id)
     sym = (symbol or "").strip()
     sp = (species or "").strip().lower()
     if not sp or sp == "crop":
@@ -225,7 +305,7 @@ def _build_external_links(
         if q_rice:
             links.append({"name": "Oryzabase", "url": f"https://shigen.nig.ac.jp/rice/oryzabase/gene/list?keyword={quote(q_rice)}"})
             links.append({"name": "FunRiceGenes", "url": "https://venyao.xyz/funRiceGenes/"})
-            links.append({"name": "Ricedata", "url": "https://www.ricedata.cn/gene/"})
+            links.append({"name": "Ricedata", "url": "http://www.ricedata.cn/gene/"})
             links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote(q_rice + ' rice')}"})
         return links
 
@@ -253,7 +333,7 @@ def _build_external_links(
         q_id = gid or sym
         if q_id:
             links.append({"name": "Sol Genomics", "url": f"https://solgenomics.net/search/quick?term={quote(q_id)}"})
-            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Solanum_lycopersicum/Gene/Summary?g={quote(q_id)}"})
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Multi/Search/Results?q={quote(q_id)};species=Solanum_lycopersicum"})
         q_pub = sym or gid
         if q_pub:
             links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote(q_pub + ' tomato')}"})
@@ -262,12 +342,94 @@ def _build_external_links(
     if sp == "soybean":
         q_id = gid or sym
         if q_id:
-            links.append({"name": "SoyBase", "url": f"https://www.soybase.org/search/index.php?searchterm={quote(q_id)}"})
+            links.append({"name": "SoyBase", "url": "https://www.soybase.org/tools/search/gene.html"})
             ens_q = ("GLYMA_" + q_id.split(".", 1)[1]) if q_id.upper().startswith("GLYMA.") else q_id
             links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Glycine_max/Gene/Summary?g={quote(ens_q)}"})
         q_pub = sym or gid
         if q_pub:
             links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote(q_pub + ' soybean')}"})
+        return links
+
+    if sp == "wheat":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Triticum_aestivum/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' wheat')}"})
+        return links
+
+    if sp == "barley":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Hordeum_vulgare/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' barley')}"})
+        return links
+
+    if sp == "sorghum":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Sorghum_bicolor/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' sorghum')}"})
+        return links
+
+    if sp == "foxtail":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Setaria_italica/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' setaria')}"})
+        return links
+
+    if sp == "rapeseed":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Brassica_napus/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' brassica napus')}"})
+        return links
+
+    if sp == "cabbage":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Brassica_rapa/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' brassica rapa')}"})
+        return links
+
+    if sp == "cucumber":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Multi/Search/Results?q={quote(q_id)};species=Cucumis_sativus"})
+            links.append({"name": "CuGenDB", "url": "http://cucurbitgenomics.org/v2/"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' cucumber')}"})
+        return links
+
+    if sp in ("potato", "pepper"):
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "Sol Genomics", "url": f"https://solgenomics.net/search/quick?term={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' ' + sp)}"})
+        return links
+
+    if sp == "peanut":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "PeanutBase", "url": f"https://peanutbase.org/search/gene?q={quote(q_id)}"})
+            links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Arachis_hypogaea/Gene/Summary?g={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' peanut')}"})
+        return links
+
+    if sp == "cotton":
+        q_id = gid or sym
+        if q_id:
+            links.append({"name": "CottonFGD", "url": f"https://cottonfgd.net/search/result/?gene={quote(q_id)}"})
+        if sym or gid:
+            links.append({"name": "PubMed", "url": f"https://pubmed.ncbi.nlm.nih.gov/?term={quote((sym or gid) + ' cotton')}"})
         return links
 
     links.append({"name": "Ensembl Plants", "url": f"https://plants.ensembl.org/Multi/Search/Results?q={quote(gid or sym)}"})
@@ -287,11 +449,16 @@ class PhenotypeKnowledgeBase:
         self.user_kb_dir = os.path.join(runs_dir, "pheno_kb")
         self.live_kb_path = os.path.join(self.user_kb_dir, "cloned_genes_kb_live.json.gz")
         self.custom_kb_path = os.path.join(self.user_kb_dir, "custom_cloned_genes.json")
+        self.sqlite_cache_path = os.path.join(self.user_kb_dir, "kb_index.sqlite3")
 
         self._lock = threading.Lock()
         self._loaded = False
         self._syncing = False
         self._sync_status: dict[str, Any] = {"state": "idle", "message": "", "error": None}
+        self._sqlite_conn: Optional[sqlite3.Connection] = None
+        self._sqlite_batch_depth = 0
+        self._use_sqlite = False
+        self._sqlite_rap_count = 0
 
         self._meta: dict[str, Any] = {}
         self._rap_to_msu: dict[str, str] = {}
@@ -303,6 +470,23 @@ class PhenotypeKnowledgeBase:
         self._by_symbol_any: dict[str, dict[str, Any]] = {}
         self._by_custom_id: dict[str, dict[str, Any]] = {}
         self._custom_records: list[dict[str, Any]] = []
+
+    def rebind_runs_dir(self, new_runs_dir: str) -> None:
+        """在动态切换默认结果目录时安全迁移用户知识库与 SQLite 索引路径，并按需重新加载。"""
+        with self._lock:
+            if self._sqlite_conn is not None:
+                try:
+                    self._sqlite_conn.close()
+                except Exception:
+                    pass
+                self._sqlite_conn = None
+            self._sqlite_batch_depth = 0
+            self.runs_dir = new_runs_dir
+            self.user_kb_dir = os.path.join(new_runs_dir, "pheno_kb")
+            self.live_kb_path = os.path.join(self.user_kb_dir, "cloned_genes_kb_live.json.gz")
+            self.custom_kb_path = os.path.join(self.user_kb_dir, "custom_cloned_genes.json")
+            self.sqlite_cache_path = os.path.join(self.user_kb_dir, "kb_index.sqlite3")
+            self._loaded = False
 
     def _ensure_loaded(self) -> None:
         if self._loaded:
@@ -328,7 +512,186 @@ class PhenotypeKnowledgeBase:
             return 2
         return 1
 
+    @contextmanager
+    def batch_session(self):
+        """在批量关联循环期间复用单个 SQLite 连接，结束后自动关闭以释放文件锁。"""
+        with self._lock:
+            self._sqlite_batch_depth += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._sqlite_batch_depth = max(0, self._sqlite_batch_depth - 1)
+                if self._sqlite_batch_depth == 0 and self._sqlite_conn is not None:
+                    try:
+                        self._sqlite_conn.close()
+                    except Exception:
+                        pass
+                    self._sqlite_conn = None
+
+    def close(self) -> None:
+        """安全关闭 SQLite 缓存连接，释放文件句柄。"""
+        with self._lock:
+            self._sqlite_batch_depth = 0
+            if self._sqlite_conn is not None:
+                try:
+                    self._sqlite_conn.close()
+                except Exception:
+                    pass
+                self._sqlite_conn = None
+            self._use_sqlite = False
+
+    @staticmethod
+    def _kb_source_sig(kb_path: str) -> str:
+        if not kb_path or not os.path.isfile(kb_path):
+            return "none"
+        st = os.stat(kb_path)
+        return f"{os.path.abspath(kb_path)}|{st.st_size}|{st.st_mtime_ns}"
+
+    def _try_open_sqlite_cache_unlocked(self, kb_path: str) -> bool:
+        if not os.path.isfile(self.sqlite_cache_path) or os.path.getsize(self.sqlite_cache_path) < 4096:
+            return False
+        sig = self._kb_source_sig(kb_path)
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(self.sqlite_cache_path, check_same_thread=False)
+            meta_rows = dict(conn.execute("SELECT k, v FROM kb_meta").fetchall())
+            if meta_rows.get("schema_ver") != "1" or meta_rows.get("source_sig") != sig:
+                return False
+            self._meta = json.loads(meta_rows.get("meta_json") or "{}")
+            self._sqlite_rap_count = int(meta_rows.get("rap_count") or "0")
+            self._use_sqlite = True
+            return True
+        except Exception:
+            return False
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _build_sqlite_cache_unlocked(self, kb_path: str, genes_list: list[dict[str, Any]]) -> None:
+        if not genes_list:
+            return
+        tmp_db = f"{self.sqlite_cache_path}.{os.getpid()}.tmp"
+        try:
+            os.makedirs(self.user_kb_dir, exist_ok=True)
+            if os.path.isfile(tmp_db):
+                os.remove(tmp_db)
+            conn = sqlite3.connect(tmp_db)
+            conn.execute("PRAGMA journal_mode=OFF")
+            conn.execute("PRAGMA synchronous=OFF")
+            conn.execute("CREATE TABLE kb_meta (k TEXT PRIMARY KEY, v TEXT)")
+            conn.execute("CREATE TABLE kb_genes (gid INTEGER PRIMARY KEY, rec_json TEXT)")
+            conn.execute("CREATE TABLE kb_index (ns TEXT, k TEXT, gid INTEGER, PRIMARY KEY (ns, k)) WITHOUT ROWID")
+            conn.execute("CREATE TABLE kb_idmap (ns TEXT, k TEXT, v TEXT, PRIMARY KEY (ns, k)) WITHOUT ROWID")
+
+            obj_to_gid: dict[int, int] = {}
+            gene_rows: list[tuple[int, str]] = []
+            for gid, rec in enumerate(genes_list, 1):
+                obj_to_gid[id(rec)] = gid
+                gene_rows.append((gid, json.dumps(rec, ensure_ascii=False, separators=(",", ":"))))
+            conn.executemany("INSERT INTO kb_genes (gid, rec_json) VALUES (?, ?)", gene_rows)
+
+            idx_rows: list[tuple[str, str, int]] = []
+            for ns, mapping in (
+                ("loc", self._by_locus),
+                ("msu", self._by_msu),
+                ("rap", self._by_rap),
+                ("sym_any", self._by_symbol_any),
+            ):
+                for k, rec in mapping.items():
+                    gid = obj_to_gid.get(id(rec))
+                    if gid is not None:
+                        idx_rows.append((ns, k, gid))
+            for (sp, su), rec in self._by_species_symbol.items():
+                gid = obj_to_gid.get(id(rec))
+                if gid is not None:
+                    idx_rows.append((f"sym:{sp}", su, gid))
+            conn.executemany("INSERT OR IGNORE INTO kb_index (ns, k, gid) VALUES (?, ?, ?)", idx_rows)
+
+            idmap_rows: list[tuple[str, str, str]] = []
+            for k, v in self._rap_to_msu.items():
+                idmap_rows.append(("r2m", k, v))
+            for k, v in self._msu_to_rap.items():
+                idmap_rows.append(("m2r", k, v))
+            conn.executemany("INSERT OR IGNORE INTO kb_idmap (ns, k, v) VALUES (?, ?, ?)", idmap_rows)
+
+            conn.executemany(
+                "INSERT INTO kb_meta (k, v) VALUES (?, ?)",
+                [
+                    ("schema_ver", "1"),
+                    ("source_sig", self._kb_source_sig(kb_path)),
+                    ("meta_json", json.dumps(self._meta, ensure_ascii=False)),
+                    ("rap_count", str(len(self._rap_to_msu))),
+                ],
+            )
+            conn.commit()
+            conn.close()
+            os.replace(tmp_db, self.sqlite_cache_path)
+            self._try_open_sqlite_cache_unlocked(kb_path)
+        except Exception:
+            try:
+                if os.path.isfile(tmp_db):
+                    os.remove(tmp_db)
+            except Exception:
+                pass
+
+    def _sqlite_lookup_gene(self, ns: str, key: str) -> Optional[dict[str, Any]]:
+        if not key:
+            return None
+        with self._lock:
+            if self._sqlite_batch_depth > 0:
+                if self._sqlite_conn is None:
+                    self._sqlite_conn = sqlite3.connect(self.sqlite_cache_path, check_same_thread=False)
+                row = self._sqlite_conn.execute(
+                    "SELECT g.rec_json FROM kb_index i JOIN kb_genes g ON i.gid = g.gid WHERE i.ns = ? AND i.k = ? LIMIT 1",
+                    (ns, key),
+                ).fetchone()
+                return json.loads(row[0]) if row else None
+            conn = sqlite3.connect(self.sqlite_cache_path, check_same_thread=False)
+            try:
+                row = conn.execute(
+                    "SELECT g.rec_json FROM kb_index i JOIN kb_genes g ON i.gid = g.gid WHERE i.ns = ? AND i.k = ? LIMIT 1",
+                    (ns, key),
+                ).fetchone()
+                return json.loads(row[0]) if row else None
+            finally:
+                conn.close()
+
+    def _sqlite_lookup_idmap(self, ns: str, key: str) -> Optional[str]:
+        if not key:
+            return None
+        with self._lock:
+            if self._sqlite_batch_depth > 0:
+                if self._sqlite_conn is None:
+                    self._sqlite_conn = sqlite3.connect(self.sqlite_cache_path, check_same_thread=False)
+                row = self._sqlite_conn.execute(
+                    "SELECT v FROM kb_idmap WHERE ns = ? AND k = ? LIMIT 1",
+                    (ns, key),
+                ).fetchone()
+                return str(row[0]) if row else None
+            conn = sqlite3.connect(self.sqlite_cache_path, check_same_thread=False)
+            try:
+                row = conn.execute(
+                    "SELECT v FROM kb_idmap WHERE ns = ? AND k = ? LIMIT 1",
+                    (ns, key),
+                ).fetchone()
+                return str(row[0]) if row else None
+            finally:
+                conn.close()
+
     def _reload_unlocked(self) -> None:
+        if self._sqlite_conn is not None:
+            try:
+                self._sqlite_conn.close()
+            except Exception:
+                pass
+            self._sqlite_conn = None
+        self._use_sqlite = False
+        self._sqlite_rap_count = 0
+
         self._rap_to_msu.clear()
         self._msu_to_rap.clear()
         self._by_locus.clear()
@@ -342,7 +705,9 @@ class PhenotypeKnowledgeBase:
         kb_path = self.live_kb_path if os.path.isfile(self.live_kb_path) else self.builtin_kb_path
         kb_origin = "online_synced" if kb_path == self.live_kb_path else "builtin_offline"
 
-        if os.path.isfile(kb_path):
+        if os.path.isfile(kb_path) and self._try_open_sqlite_cache_unlocked(kb_path):
+            pass
+        elif os.path.isfile(kb_path):
             with gzip.open(kb_path, "rt", encoding="utf-8") as fh:
                 payload = json.load(fh)
             genes_list = payload.get("genes") or []
@@ -410,6 +775,7 @@ class PhenotypeKnowledgeBase:
                         au = al.upper()
                         self._by_species_symbol.setdefault((sp, au), g)
                         self._by_symbol_any.setdefault(au, g)
+            self._build_sqlite_cache_unlocked(kb_path, genes_list)
         else:
             self._meta = {
                 "version": "empty",
@@ -472,7 +838,7 @@ class PhenotypeKnowledgeBase:
                 "total_builtin_genes": self._meta.get("total_builtin_genes", 0),
                 "custom_genes_count": len(self._custom_records),
                 "total_indexed_genes": self._meta.get("total_builtin_genes", 0) + len(self._custom_records),
-                "rap_msu_pairs": len(self._rap_to_msu),
+                "rap_msu_pairs": self._sqlite_rap_count if self._use_sqlite else len(self._rap_to_msu),
                 "trait_categories": TRAIT_CATEGORIES,
                 "sync_status": dict(self._sync_status),
             }
@@ -491,6 +857,16 @@ class PhenotypeKnowledgeBase:
         clean_nm, nm_msu, nm_rap = _normalize_gene_token(gene_name)
         pref_sp = (preferred_species or "").strip().lower()
         inferred_sp = _infer_species_from_id(clean_id) or _infer_species_from_id(clean_nm) or pref_sp
+        if not msu_u or not rap_u:
+            desc_msu, desc_rap = _extract_embedded_rice_orthologs(gene_desc)
+            if not msu_u and desc_msu:
+                msu_u = desc_msu
+                if not inferred_sp:
+                    inferred_sp = "rice"
+            if not rap_u and desc_rap:
+                rap_u = desc_rap
+                if not inferred_sp:
+                    inferred_sp = "rice"
 
         # 1. 优先查用户自定义克隆基因库
         custom_hit = None
@@ -507,35 +883,61 @@ class PhenotypeKnowledgeBase:
                 custom_hit = self._by_custom_id[probe]
                 break
 
-        # 2. 查内置五大物种精确位点编号索引（支持水稻 MSU/RAP、拟南芥 ATxG、玉米 v5/v4/v3、番茄 Solyc、大豆 Glyma/GLYMA_/Wm82v1/ZH13）
+        # 2. 查内置五大物种精确位点编号索引（优先走 SQLite B-tree 索引，无需每次子进程解压 20 MB JSON）
         builtin_hit = None
-        for loc_probe in (clean_id, raw_id_up, msu_u, rap_u, clean_nm, nm_msu, nm_rap):
-            if loc_probe and loc_probe in self._by_locus:
-                builtin_hit = self._by_locus[loc_probe]
-                break
-
-        # 2b. 若水稻未直接命中，经官方 RAP-MSU 2025 表跨编号体系桥接再查
-        if builtin_hit is None and rap_u and rap_u in self._rap_to_msu:
-            mapped_msu = self._rap_to_msu[rap_u].upper()
-            builtin_hit = self._by_msu.get(mapped_msu)
-        if builtin_hit is None and msu_u and msu_u in self._msu_to_rap:
-            mapped_rap = self._msu_to_rap[msu_u].upper()
-            builtin_hit = self._by_rap.get(mapped_rap)
-
-        # 2c. 物种安全基因符号匹配（若带有明确物种前缀，仅在同物种内查符号，避免跨物种重名误连）
-        if builtin_hit is None:
-            sym_probes = [p for p in (clean_nm, clean_id) if p and len(p) >= 2 and not _infer_species_from_id(p)]
-            for sp_probe in sym_probes:
-                if inferred_sp:
-                    cand = self._by_species_symbol.get((inferred_sp, sp_probe))
+        if self._use_sqlite:
+            for loc_probe in (clean_id, raw_id_up, msu_u, rap_u, clean_nm, nm_msu, nm_rap):
+                if loc_probe:
+                    builtin_hit = self._sqlite_lookup_gene("loc", loc_probe)
+                    if builtin_hit is not None:
+                        break
+            if builtin_hit is None and rap_u:
+                mapped_msu = self._sqlite_lookup_idmap("r2m", rap_u)
+                if mapped_msu:
+                    builtin_hit = self._sqlite_lookup_gene("msu", mapped_msu.upper())
+            if builtin_hit is None and msu_u:
+                mapped_rap = self._sqlite_lookup_idmap("m2r", msu_u)
+                if mapped_rap:
+                    builtin_hit = self._sqlite_lookup_gene("rap", mapped_rap.upper())
+            if builtin_hit is None:
+                sym_probes = [p for p in (clean_nm, clean_id) if p and len(p) >= 2 and not _infer_species_from_id(p)]
+                for sp_probe in sym_probes:
+                    cand = (
+                        self._sqlite_lookup_gene(f"sym:{inferred_sp}", sp_probe)
+                        if inferred_sp
+                        else self._sqlite_lookup_gene("sym_any", sp_probe)
+                    )
                     if cand is not None:
                         builtin_hit = cand
                         break
-                else:
-                    cand = self._by_symbol_any.get(sp_probe)
-                    if cand is not None:
-                        builtin_hit = cand
-                        break
+        else:
+            for loc_probe in (clean_id, raw_id_up, msu_u, rap_u, clean_nm, nm_msu, nm_rap):
+                if loc_probe and loc_probe in self._by_locus:
+                    builtin_hit = self._by_locus[loc_probe]
+                    break
+
+            # 2b. 若水稻未直接命中，经官方 RAP-MSU 2025 表跨编号体系桥接再查
+            if builtin_hit is None and rap_u and rap_u in self._rap_to_msu:
+                mapped_msu = self._rap_to_msu[rap_u].upper()
+                builtin_hit = self._by_msu.get(mapped_msu)
+            if builtin_hit is None and msu_u and msu_u in self._msu_to_rap:
+                mapped_rap = self._msu_to_rap[msu_u].upper()
+                builtin_hit = self._by_rap.get(mapped_rap)
+
+            # 2c. 物种安全基因符号匹配（若带有明确物种前缀，仅在同物种内查符号，避免跨物种重名误连）
+            if builtin_hit is None:
+                sym_probes = [p for p in (clean_nm, clean_id) if p and len(p) >= 2 and not _infer_species_from_id(p)]
+                for sp_probe in sym_probes:
+                    if inferred_sp:
+                        cand = self._by_species_symbol.get((inferred_sp, sp_probe))
+                        if cand is not None:
+                            builtin_hit = cand
+                            break
+                    else:
+                        cand = self._by_symbol_any.get(sp_probe)
+                        if cand is not None:
+                            builtin_hit = cand
+                            break
 
         if custom_hit or builtin_hit:
             sources: list[str] = []
@@ -783,7 +1185,7 @@ class PhenotypeKnowledgeBase:
             # 大豆
             ("大豆 SoyBase 审校性状表", "https://data.soybase.org/Glycine/max/gene_functions/glyma.traits.yml", "soybase_traits.yml"),
             ("大豆 SoyBase 参考文献库", "https://data.soybase.org/Glycine/max/gene_functions/glyma.citations.txt", "soybase_citations.txt"),
-            ("大豆 Wm82 同义编号映射", "https://data.soybase.org/Glycine/max/annotations/Wm82.gnm2.ann1.RVB6/glyma.Wm82.gnm2.ann1.RVB6.gene_models_main.synonym.txt.gz", "soy_wm82a2_syn.txt.gz"),
+            ("大豆 Wm82 同义编号映射", "https://data.soybase.org/Glycine/max/annotations/Wm82.gnm2.ann1.RVB6/glyma.Wm82.gnm2.ann1.RVB6.synonym.txt.gz", "soy_wm82a2_syn.txt.gz"),
         ]
         failed_sources: list[str] = []
         ok_count = 0
@@ -796,6 +1198,7 @@ class PhenotypeKnowledgeBase:
                     res = subprocess.run(
                         [curl_exe, "-fL", "--retry", "2", "--connect-timeout", "20", "--max-time", "90", "-sS", url, "-o", out_fp],
                         capture_output=True,
+                        timeout=120,
                         creationflags=creationflags,
                     )
                     if res.returncode == 0 and os.path.isfile(out_fp) and os.path.getsize(out_fp) > 100:
@@ -816,11 +1219,53 @@ class PhenotypeKnowledgeBase:
                 os.makedirs(self.user_kb_dir, exist_ok=True)
                 tmp_out = self.live_kb_path + ".tmp"
                 kb_data = build_kb_from_raw(tmp, tmp_out)
+                preserved_species: list[str] = []
+                if os.path.isfile(self.builtin_kb_path):
+                    try:
+                        with gzip.open(self.builtin_kb_path, "rt", encoding="utf-8") as bfh:
+                            builtin_kb = json.load(bfh)
+                        new_genes = list(kb_data.get("genes") or [])
+                        by_sp_new: dict[str, list[dict[str, Any]]] = {}
+                        for g in new_genes:
+                            sp = str(g.get("sp") or "").strip().lower()
+                            by_sp_new.setdefault(sp, []).append(g)
+                        by_sp_old: dict[str, list[dict[str, Any]]] = {}
+                        for g in (builtin_kb.get("genes") or []):
+                            sp = str(g.get("sp") or "").strip().lower()
+                            by_sp_old.setdefault(sp, []).append(g)
+                        merged_genes = list(new_genes)
+                        for sp, old_list in by_sp_old.items():
+                            new_list = by_sp_new.get(sp, [])
+                            if len(old_list) >= 20 and len(new_list) < max(50, int(len(old_list) * 0.5)):
+                                existing_ids = {str(x.get("id") or "").upper() for x in new_list}
+                                for og in old_list:
+                                    if str(og.get("id") or "").upper() not in existing_ids:
+                                        merged_genes.append(og)
+                                preserved_species.append(sp)
+                        if preserved_species:
+                            from collections import Counter as _Counter
+                            kb_data["genes"] = merged_genes
+                            kb_data["total_genes"] = len(merged_genes)
+                            kb_data["species_counts"] = dict(_Counter(str(g.get("sp") or "rice") for g in merged_genes))
+                            cat_c: _Counter = _Counter()
+                            for g in merged_genes:
+                                for c in (g.get("c") or []):
+                                    cat_c[c] += 1
+                            kb_data["category_counts"] = dict(cat_c)
+                            merged_rap = dict(builtin_kb.get("rap_to_msu") or {})
+                            merged_rap.update(kb_data.get("rap_to_msu") or {})
+                            kb_data["rap_to_msu"] = merged_rap
+                            with gzip.open(tmp_out, "wt", encoding="utf-8") as wfh:
+                                json.dump(kb_data, wfh, ensure_ascii=False, separators=(",", ":"))
+                    except Exception:
+                        pass
                 if kb_data.get("total_genes", 0) < 5000:
                     raise RuntimeError("同步后编译基因数异常偏少，已自动保留原离线知识库。")
                 os.replace(tmp_out, self.live_kb_path)
 
             warn_tail = f"（{len(failed_sources)} 项镜像超时已跳过）" if failed_sources else ""
+            if preserved_species:
+                warn_tail += f"，已自动保留内置 {', '.join(preserved_species)} 数据"
             with self._lock:
                 self._reload_unlocked()
                 self._syncing = False
@@ -986,7 +1431,7 @@ def _load_variants_for_phenotype(out_dir: str, mode: str) -> list[dict[str, Any]
                 ref = row.get("REF") or ""
                 alt = row.get("ALT") or ""
                 sig = row.get("SIGNIFICANCE") or row.get("significance") or ""
-                idx_s = row.get("SNP_INDEX") or row.get("DELTA_SNP_INDEX") or row.get("snp_index") or ""
+                idx_s = row.get("SNPINDEX") or row.get("SNP_INDEX") or row.get("DELTA_SNP_INDEX") or row.get("snp_index") or ""
                 idx_val = None
                 try:
                     idx_val = round(float(idx_s), 3) if idx_s not in ("", ".") else None
@@ -1070,7 +1515,7 @@ def _generate_phenotype_plot(
     trait_overview: list[dict[str, Any]],
     cloned_gene_summary: list[dict[str, Any]],
     out_format: str = "png",
-    dpi: int = 200,
+    dpi: int = 300,
 ) -> Optional[str]:
     """生成 200 DPI Apple 出版级基因型-表型总览双联图。"""
     if not trait_overview and not cloned_gene_summary:
@@ -1082,7 +1527,7 @@ def _generate_phenotype_plot(
 
     plt.rcParams.update({
         "font.family": "sans-serif",
-        "font.sans-serif": ["Segoe UI", "DejaVu Sans", "Arial"],
+        "font.sans-serif": ["PingFang SC", "Hiragino Sans GB", "STHeiti", "Arial Unicode MS", "Segoe UI", "Microsoft YaHei", "DejaVu Sans", "Arial"],
         "axes.edgecolor": "#CBD5E1",
         "axes.linewidth": 0.85,
         "axes.grid": True,
@@ -1093,6 +1538,8 @@ def _generate_phenotype_plot(
         "xtick.color": "#334155",
         "ytick.color": "#334155",
         "text.color": "#0F172A",
+        "pdf.fonttype": 42,
+        "svg.fonttype": "none",
     })
 
     plots_dir = os.path.join(out_dir, "plots")
@@ -1201,12 +1648,144 @@ def _infer_run_species(out_dir: str, variants: list[dict[str, Any]]) -> str:
     return ""
 
 
+def _extract_embedded_rice_orthologs(text: str) -> tuple[str, str]:
+    """从 GFF3 Note / 注释表文本中提取嵌套的 MSU (LOC_Os...) 或 RAP-DB (Os01g...) 同源基因编号。"""
+    s = (text or "").strip()
+    if not s:
+        return "", ""
+    msu_m = _EMBEDDED_MSU_RE.search(s)
+    msu_u = msu_m.group(1).upper() if msu_m else ""
+    rap_m = _EMBEDDED_RAP_RE.search(s)
+    rap_u = f"{rap_m.group(1).upper()}G{rap_m.group(2)}" if rap_m else ""
+    return msu_u, rap_u
+
+
+def _load_run_ortholog_map(out_dir: str) -> dict[str, tuple[str, str]]:
+    """从任务参考基因组的同目录 MSU/RAP 同源注释表及 GFF3 属性中加载跨品种编号映射。"""
+    from urllib.parse import unquote
+    from app.vcf_utils import open_text_auto
+
+    ortholog_map: dict[str, tuple[str, str]] = {}
+    gff_candidates: list[str] = []
+    dir_candidates: list[str] = []
+
+    job_dir = os.path.dirname(os.path.abspath(out_dir))
+    payload_p = os.path.join(job_dir, "payload.json")
+    if os.path.isfile(payload_p):
+        try:
+            with open(payload_p, encoding="utf-8") as fh:
+                cfg = (json.load(fh).get("config") or {})
+            for key in ("gff_path", "ref_path", "ref_genome_path"):
+                val = str(cfg.get(key) or "").strip()
+                if val:
+                    if key == "gff_path" and os.path.isfile(val):
+                        gff_candidates.append(val)
+                    parent = os.path.dirname(val)
+                    if os.path.isdir(parent) and parent not in dir_candidates:
+                        dir_candidates.append(parent)
+        except Exception:
+            pass
+
+    sum_p = os.path.join(out_dir, "summary.json")
+    if os.path.isfile(sum_p):
+        try:
+            sd = json.load(open(sum_p, encoding="utf-8"))
+            params = sd.get("params") or {}
+            for key in ("gff", "gff_path", "ref", "ref_path"):
+                val = str(params.get(key) or "").strip()
+                if val:
+                    if "gff" in key and os.path.isfile(val) and val not in gff_candidates:
+                        gff_candidates.append(val)
+                    parent = os.path.dirname(val)
+                    if os.path.isdir(parent) and parent not in dir_candidates:
+                        dir_candidates.append(parent)
+        except Exception:
+            pass
+
+    def _register(gid: str, ortho_id: str, desc: str) -> None:
+        g = (gid or "").strip().upper()
+        if not g or not ortho_id:
+            return
+        ortholog_map.setdefault(g, (ortho_id, desc))
+        base = g.split(".", 1)[0]
+        if base and base != g:
+            ortholog_map.setdefault(base, (ortho_id, desc))
+
+    for d in dir_candidates:
+        try:
+            entries = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for fn in entries:
+            low = fn.lower()
+            if not low.endswith((".anno", ".tsv", ".txt", ".tab", ".csv")):
+                continue
+            if not any(tok in low for tok in ("msu", "rap", "ortholog", "ortho", ".anno")):
+                continue
+            fp = os.path.join(d, fn)
+            try:
+                if not os.path.isfile(fp) or os.path.getsize(fp) > 50 * 1024 * 1024:
+                    continue
+                with open(fp, "r", encoding="utf-8", errors="ignore") as fh:
+                    for raw in fh:
+                        line = raw.strip()
+                        if not line or line.startswith("#"):
+                            continue
+                        cols = line.split("\t") if "\t" in line else line.split(",")
+                        if len(cols) < 2:
+                            continue
+                        gid = cols[0].strip()
+                        rest = " ".join(c.strip() for c in cols[1:] if c.strip() and c.strip() != ".")
+                        if not gid or not rest:
+                            continue
+                        msu_u, rap_u = _extract_embedded_rice_orthologs(rest)
+                        oid = msu_u or rap_u
+                        if oid:
+                            _register(gid, oid, rest[:200])
+            except Exception:
+                continue
+
+    for gff_p in gff_candidates[:1]:
+        try:
+            with open_text_auto(gff_p, "rt") as fh:
+                for raw in fh:
+                    if not raw or raw[0] == "#" or "\tgene\t" not in raw:
+                        continue
+                    cols = raw.rstrip("\r\n").split("\t")
+                    if len(cols) < 9 or cols[2] != "gene":
+                        continue
+                    attr_dec = unquote(cols[8])
+                    msu_u, rap_u = _extract_embedded_rice_orthologs(attr_dec)
+                    oid = msu_u or rap_u
+                    if not oid:
+                        continue
+                    gid = ""
+                    gname = ""
+                    for part in attr_dec.split(";"):
+                        if "=" not in part:
+                            continue
+                        k, v = part.split("=", 1)
+                        kl = k.strip().lower()
+                        if kl == "id" and not gid:
+                            gid = v.strip()
+                        elif kl == "name" and not gname:
+                            gname = v.strip()
+                    if gid:
+                        _register(gid, oid, "")
+                    if gname and gname != gid:
+                        _register(gname, oid, "")
+        except Exception:
+            continue
+
+    return ortholog_map
+
+
 def build_genotype_phenotype_analysis(
     out_dir: str,
     mode: str,
     kb: PhenotypeKnowledgeBase,
     out_format: str = "png",
-    dpi: int = 200,
+    dpi: int = 300,
     stage_cb: Any = None,
 ) -> dict[str, Any]:
     """对任务变异位点执行克隆基因功能库关联，生成基因型-表型总览与相关性明细表。"""
@@ -1215,71 +1794,118 @@ def build_genotype_phenotype_analysis(
 
     variants = _load_variants_for_phenotype(out_dir, mode)
     run_species = _infer_run_species(out_dir, variants)
+    ortholog_map = _load_run_ortholog_map(out_dir) if run_species in ("rice", "") else {}
+    if ortholog_map:
+        print(
+            f"[克隆库关联] 已加载品种同源编号映射 {len(ortholog_map):,} 条（支持 R498/93-11/ZH11/MH63 等跨编号关联 MSU/RAP 克隆库）",
+            flush=True,
+        )
     correlations: list[dict[str, Any]] = []
     gene_lookup_cache: dict[tuple[str, str, str, str], Optional[dict[str, Any]]] = {}
 
     total_v = len(variants)
-    report_step = max(100, min(500, total_v // 10)) if total_v >= 200 else max(total_v, 1)
-    for idx, v in enumerate(variants, 1):
-        if idx % report_step == 0 or idx == total_v:
-            print(f"[克隆库关联] 正在关联候选变异：{idx} / {total_v}", flush=True)
-        gid = (v.get("gene_id") or "").strip()
-        gname = (v.get("gene_name") or "").strip()
-        gdesc = (v.get("gene_desc") or "").strip()
-        if not gid and not gname:
-            continue
-        ck = (gid, gname, gdesc, run_species)
-        if ck not in gene_lookup_cache:
-            gene_lookup_cache[ck] = kb.lookup(gid, gname, gdesc, preferred_species=run_species)
-        hit = gene_lookup_cache[ck]
-        if not hit:
-            continue
+    report_step = max(500, total_v // 15) if total_v >= 200 else max(total_v, 1)
+    with kb.batch_session():
+        for idx, v in enumerate(variants, 1):
+            if idx % report_step == 0 or idx == total_v:
+                print(f"[克隆库关联] 正在关联候选变异：{idx} / {total_v}", flush=True)
+            gid = (v.get("gene_id") or "").strip()
+            gname = (v.get("gene_name") or "").strip()
+            gdesc = (v.get("gene_desc") or "").strip()
+            if not gid and not gname:
+                continue
+            eff_desc = gdesc
+            ortho_hit = None
+            if ortholog_map:
+                for probe in (gid.upper(), gid.split(".", 1)[0].upper(), gname.upper(), gname.split(".", 1)[0].upper()):
+                    if probe and probe in ortholog_map:
+                        ortho_hit = ortholog_map[probe]
+                        break
+            if not ortho_hit and run_species in ("rice", ""):
+                from app.rice_ortholog_kb import lookup_rice_ortholog
 
-        score, tier, evidence_note = _score_correlation(
-            impact=v["impact"],
-            mode=mode,
-            genetic_ctx=v["genetic_ctx"],
-            match_type=hit["match_type"],
-            sources=hit["sources"],
-        )
+                fb_oid, fb_odesc = lookup_rice_ortholog(gid, gname)
+                if fb_oid:
+                    ortho_hit = (fb_oid, fb_odesc)
+            if ortho_hit:
+                oid, odesc = ortho_hit
+                if oid and oid.upper() not in eff_desc.upper():
+                    eff_desc = f"{eff_desc} ({oid}) {odesc}".strip()
+            ck = (gid, gname, eff_desc, run_species)
+            if ck not in gene_lookup_cache:
+                direct_hit = kb.lookup(gid, gname, eff_desc, preferred_species=run_species)
+                if direct_hit is None and not ortho_hit:
+                    try:
+                        from app.protein_annotator import lookup_gene_ortholog
 
-        correlations.append({
-            "correlation_score": score,
-            "correlation_tier": tier,
-            "tier_label": TIER_LABELS[tier],
-            "evidence_note": evidence_note,
-            "chrom": v["chrom"],
-            "pos": v["pos"],
-            "ref": v["ref"],
-            "alt": v["alt"],
-            "var_type": v["var_type"],
-            "genotype_summary": v["genotype_summary"],
-            "genetic_tag": v["genetic_tag"],
-            "impact": v["impact"],
-            "effect": v["effect"],
-            "effect_zh": v["effect_zh"],
-            "hgvs_c": v["hgvs_c"],
-            "hgvs_p": v["hgvs_p"],
-            "gene_id": gid or gname,
-            "locus_id": hit.get("locus_id") or gid or gname,
-            "species": hit.get("species") or "rice",
-            "species_zh": hit.get("species_zh") or _species_label_zh(hit.get("species") or "rice"),
-            "symbol": hit["symbol"],
-            "aliases": ", ".join(hit["aliases"]),
-            "msu_id": hit["msu_id"],
-            "rap_id": hit["rap_id"],
-            "match_type": hit["match_type"],
-            "sources": hit["sources"],
-            "sources_text": " + ".join(hit["sources"]),
-            "trait_categories": hit["trait_categories"],
-            "primary_category": hit["primary_category"],
-            "primary_category_zh": hit["primary_category_zh"],
-            "keywords": ", ".join(hit["keywords"]),
-            "trait_class": hit["trait_class"],
-            "phenotype_summary": hit["phenotype_summary"],
-            "paper_title": hit["paper_title"],
-            "external_links": hit["external_links"],
-        })
+                        x_ortho = lookup_gene_ortholog(gid, gname)
+                        if x_ortho and x_ortho.get("ortholog_id"):
+                            x_oid = str(x_ortho["ortholog_id"])
+                            x_sp = str(x_ortho.get("ortholog_species") or "")
+                            x_pct = float(x_ortho.get("match_pct") or 0.0)
+                            x_hit = kb.lookup(x_oid, "", "", preferred_species=x_sp)
+                            if x_hit is not None:
+                                direct_hit = {
+                                    **x_hit,
+                                    "match_source": "cross_species_ortholog",
+                                    "ortholog_ref_id": x_oid,
+                                    "ortholog_match_pct": x_pct,
+                                    "phenotype_summary": f"[同源参考 {x_oid}] {x_hit.get('phenotype_summary') or ''}".strip(),
+                                }
+                    except Exception:
+                        pass
+                gene_lookup_cache[ck] = direct_hit
+            hit = gene_lookup_cache[ck]
+            if not hit:
+                continue
+
+            score, tier, evidence_note = _score_correlation(
+                impact=v["impact"],
+                mode=mode,
+                genetic_ctx=v["genetic_ctx"],
+                match_type=hit["match_type"],
+                sources=hit["sources"],
+            )
+
+            correlations.append({
+                "correlation_score": score,
+                "correlation_tier": tier,
+                "tier_label": TIER_LABELS[tier],
+                "evidence_note": evidence_note,
+                "chrom": v["chrom"],
+                "pos": v["pos"],
+                "ref": v["ref"],
+                "alt": v["alt"],
+                "var_type": v["var_type"],
+                "genotype_summary": v["genotype_summary"],
+                "genetic_tag": v["genetic_tag"],
+                "impact": v["impact"],
+                "effect": v["effect"],
+                "effect_zh": v["effect_zh"],
+                "hgvs_c": v["hgvs_c"],
+                "hgvs_p": v["hgvs_p"],
+                "gene_id": gid or gname,
+                "locus_id": hit.get("locus_id") or gid or gname,
+                "species": hit.get("species") or "rice",
+                "species_zh": hit.get("species_zh") or _species_label_zh(hit.get("species") or "rice"),
+                "species_en": _species_label_en(hit.get("species") or "rice"),
+                "symbol": hit["symbol"],
+                "aliases": ", ".join(hit["aliases"]),
+                "msu_id": hit["msu_id"],
+                "rap_id": hit["rap_id"],
+                "match_type": hit["match_type"],
+                "sources": hit["sources"],
+                "sources_text": " + ".join(hit["sources"]),
+                "trait_categories": hit["trait_categories"],
+                "primary_category": hit["primary_category"],
+                "primary_category_zh": hit["primary_category_zh"],
+                "primary_category_en": TRAIT_CAT_MAP.get(hit["primary_category"], {}).get("label_en", "Other Cloned Genes"),
+                "keywords": ", ".join(hit["keywords"]),
+                "trait_class": hit["trait_class"],
+                "phenotype_summary": hit["phenotype_summary"],
+                "paper_title": hit["paper_title"],
+                "external_links": hit["external_links"],
+            })
 
     # 按相关性评分降序 -> 变异影响严重度 -> 染色体位置排序
     correlations.sort(
@@ -1309,6 +1935,7 @@ def build_genotype_phenotype_analysis(
             "locus_id": top["locus_id"],
             "species": top["species"],
             "species_zh": top["species_zh"],
+            "species_en": top.get("species_en") or _species_label_en(top["species"]),
             "symbol": top["symbol"],
             "aliases": top["aliases"],
             "msu_id": top["msu_id"],
@@ -1331,6 +1958,7 @@ def build_genotype_phenotype_analysis(
             "trait_categories": top["trait_categories"],
             "primary_category": top["primary_category"],
             "primary_category_zh": top["primary_category_zh"],
+            "primary_category_en": top.get("primary_category_en") or TRAIT_CAT_MAP.get(top["primary_category"], {}).get("label_en", "Other Cloned Genes"),
             "keywords": top["keywords"],
             "phenotype_summary": top["phenotype_summary"],
             "paper_title": top["paper_title"],
@@ -1396,14 +2024,14 @@ def build_genotype_phenotype_analysis(
     # 导出 Excel 友好 UTF-8 BOM CSV 文件
     corr_headers = [
         "correlation_tier", "correlation_score", "evidence_note",
-        "species_zh", "symbol", "locus_id", "msu_id", "rap_id", "gene_id",
-        "primary_category_zh", "keywords", "phenotype_summary", "paper_title", "sources_text",
+        "species_zh", "species_en", "symbol", "locus_id", "msu_id", "rap_id", "gene_id",
+        "primary_category_zh", "primary_category_en", "keywords", "phenotype_summary", "paper_title", "sources_text",
         "chrom", "pos", "ref", "alt", "var_type", "genotype_summary", "genetic_tag",
         "impact", "effect", "effect_zh", "hgvs_c", "hgvs_p",
     ]
     gene_headers = [
-        "best_tier", "best_score", "species_zh", "symbol", "aliases", "locus_id", "msu_id", "rap_id", "gene_id",
-        "primary_category_zh", "keywords", "phenotype_summary", "paper_title", "sources_text",
+        "best_tier", "best_score", "species_zh", "species_en", "symbol", "aliases", "locus_id", "msu_id", "rap_id", "gene_id",
+        "primary_category_zh", "primary_category_en", "keywords", "phenotype_summary", "paper_title", "sources_text",
         "chrom", "top_pos", "max_impact", "top_effect", "top_hgvs", "top_genotype",
         "n_variants", "n_high", "n_moderate", "evidence_note",
     ]
@@ -1424,8 +2052,19 @@ def build_genotype_phenotype_analysis(
             w.writerow(g)
 
     # 保存完整相关性明细供后端毫秒级分页查询
-    with open(os.path.join(pheno_dir, "correlations.json"), "w", encoding="utf-8") as fh:
+    corr_json_path = os.path.join(pheno_dir, "correlations.json")
+    with open(corr_json_path, "w", encoding="utf-8") as fh:
         json.dump(correlations, fh, ensure_ascii=False)
+    try:
+        st_c = os.stat(corr_json_path)
+        if len(correlations) >= 2000 or st_c.st_size >= CORR_SQLITE_THRESHOLD_BYTES:
+            _write_correlations_sqlite(
+                os.path.join(pheno_dir, "correlations.sqlite3"),
+                iter(correlations),
+                f"v2:{st_c.st_size}:{st_c.st_mtime_ns}",
+            )
+    except Exception:
+        pass
 
     # 生成 200 DPI 基因型-表型统计图
     plot_rel = None
@@ -1489,7 +2128,40 @@ def load_or_build_phenotype_analysis(out_dir: str, mode: str, kb: PhenotypeKnowl
         return None
 
 
-def _filter_correlations(
+def _corr_search_blob(r: dict[str, Any]) -> str:
+    aliases = r.get("aliases")
+    alias_str = " ".join(str(x) for x in aliases) if isinstance(aliases, list) else str(aliases or "")
+    kws = r.get("keywords")
+    kw_str = " ".join(str(x) for x in kws) if isinstance(kws, list) else str(kws or "")
+    gid = str(r.get("gene_id") or "")
+    gid_base = re.sub(r"\.\d+$", "", gid)
+    return " ".join([
+        str(r.get("symbol") or ""),
+        alias_str,
+        str(r.get("full_name") or ""),
+        gid,
+        gid_base if gid_base != gid else "",
+        str(r.get("locus_id") or ""),
+        str(r.get("msu_id") or ""),
+        str(r.get("rap_id") or ""),
+        str(r.get("ortholog_id") or r.get("ortholog_ref_id") or ""),
+        str(r.get("species_zh") or ""),
+        str(r.get("species_en") or ""),
+        str(r.get("sources_text") or ""),
+        str(r.get("primary_category_zh") or ""),
+        str(r.get("primary_category_en") or ""),
+        str(r.get("trait_class") or ""),
+        kw_str,
+        str(r.get("phenotype_summary") or ""),
+        str(r.get("paper_title") or ""),
+        str(r.get("effect") or ""),
+        str(r.get("effect_zh") or ""),
+        str(r.get("hgvs_p") or ""),
+        str(r.get("chrom") or ""),
+    ]).lower()
+
+
+def _iter_filtered_correlations(
     rows: list[dict[str, Any]],
     tier: str = "ALL",
     trait_cat: str = "ALL",
@@ -1498,15 +2170,16 @@ def _filter_correlations(
     chrom: str = "ALL",
     search: str = "",
     species: str = "ALL",
-) -> list[dict[str, Any]]:
+):
     t = (tier or "ALL").upper()
     tc = trait_cat or "ALL"
+    if tc == "leaf_pigment":
+        tc = "leaf_chloroplast"
     ss = source_scope or "ALL"
     imp = (impact or "ALL").upper()
     sp = (species or "ALL").lower()
     kw = (search or "").strip().lower()
 
-    out: list[dict[str, Any]] = []
     for r in rows:
         if t == "SA":
             if r.get("correlation_tier") not in ("S", "A"):
@@ -1514,8 +2187,13 @@ def _filter_correlations(
         elif t in ("S", "A", "B", "C"):
             if r.get("correlation_tier") != t:
                 continue
-        if tc != "ALL" and tc not in (r.get("trait_categories") or []):
-            continue
+        if tc != "ALL":
+            r_cats = r.get("trait_categories") or []
+            if tc == "stress":
+                if not any("stress" in str(c).lower() for c in r_cats):
+                    continue
+            elif tc not in r_cats:
+                continue
         if sp != "all" and (r.get("species") or "").lower() != sp:
             continue
 
@@ -1545,28 +2223,308 @@ def _filter_correlations(
                 continue
         if chrom and chrom != "ALL" and r.get("chrom") != chrom:
             continue
-        if kw:
-            hay = " ".join([
-                str(r.get("symbol") or ""),
-                str(r.get("aliases") or ""),
-                str(r.get("gene_id") or ""),
-                str(r.get("locus_id") or ""),
-                str(r.get("msu_id") or ""),
-                str(r.get("rap_id") or ""),
-                str(r.get("species_zh") or ""),
-                str(r.get("sources_text") or ""),
-                str(r.get("primary_category_zh") or ""),
-                str(r.get("keywords") or ""),
-                str(r.get("phenotype_summary") or ""),
-                str(r.get("paper_title") or ""),
-                str(r.get("effect") or ""),
-                str(r.get("hgvs_p") or ""),
-                str(r.get("chrom") or ""),
-            ]).lower()
-            if kw not in hay:
-                continue
-        out.append(r)
-    return out
+        if kw and kw not in _corr_search_blob(r):
+            continue
+        yield r
+
+
+from app.result_cache import load_json
+from app.result_export import csv_chunks
+
+CORR_SQLITE_THRESHOLD_BYTES = 8 * 1024 * 1024
+_CORR_SQLITE_LOCKS: dict[str, threading.Lock] = {}
+_CORR_SQLITE_LOCK_GUARD = threading.Lock()
+
+
+def _get_corr_sqlite_lock(db_path: str) -> threading.Lock:
+    key = os.path.abspath(db_path)
+    with _CORR_SQLITE_LOCK_GUARD:
+        lk = _CORR_SQLITE_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _CORR_SQLITE_LOCKS[key] = lk
+        return lk
+
+
+def _chrom_sort_str(chrom: str) -> str:
+    return "".join(
+        f"0{int(p):012d}" if p.isdigit() else f"1{p.lower()}"
+        for p in _NATURAL_RE.split(str(chrom or ""))
+    )
+
+
+def _iter_json_array_objects(path: str, chunk_size: int = 262144):
+    """Stream top-level objects from a JSON array file in constant memory."""
+    from app.json_stream import iter_json_array_objects
+
+    yield from iter_json_array_objects(path, chunk_size=chunk_size)
+
+
+def _write_correlations_sqlite(db_path: str, rows_iter, src_sig: str) -> int:
+    tmp_path = f"{db_path}.{threading.get_ident()}.tmp"
+    if os.path.exists(tmp_path):
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+    conn = sqlite3.connect(tmp_path, timeout=30)
+    total = 0
+    try:
+        conn.execute("PRAGMA journal_mode=OFF")
+        conn.execute("PRAGMA synchronous=OFF")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute(
+            """CREATE TABLE correlations (
+                id INTEGER PRIMARY KEY,
+                tier TEXT,
+                score REAL,
+                impact TEXT,
+                impact_rank INTEGER,
+                chrom TEXT,
+                chrom_ord TEXT,
+                pos INTEGER,
+                match_type TEXT,
+                species_low TEXT,
+                trait_cats TEXT,
+                sources_pipe TEXT,
+                has_custom INTEGER,
+                search_blob TEXT,
+                raw_json TEXT
+            )"""
+        )
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, val TEXT)")
+
+        batch: list[tuple[Any, ...]] = []
+        for idx, r in enumerate(rows_iter):
+            tier = str(r.get("correlation_tier") or "")
+            try:
+                score = float(r.get("correlation_score") or 0)
+            except (TypeError, ValueError):
+                score = 0.0
+            imp = str(r.get("impact") or "")
+            chrom = str(r.get("chrom") or "")
+            try:
+                pos = int(r.get("pos") or 0)
+            except (TypeError, ValueError):
+                pos = 0
+            srcs = r.get("sources") or []
+            cats = r.get("trait_categories") or []
+            has_custom = 1 if any(s not in BUILTIN_SOURCES and s != "GFF3注释推断" for s in srcs) else 0
+            search_blob = _corr_search_blob(r)
+            batch.append((
+                idx,
+                tier,
+                score,
+                imp,
+                IMPACT_RANK.get(imp, 9),
+                chrom,
+                _chrom_sort_str(chrom),
+                pos,
+                str(r.get("match_type") or ""),
+                str(r.get("species") or "").lower(),
+                f"|{'|'.join(str(x) for x in cats)}|",
+                f"|{'|'.join(str(x) for x in srcs)}|",
+                has_custom,
+                search_blob,
+                json.dumps(r, ensure_ascii=False),
+            ))
+            total += 1
+            if len(batch) >= 5000:
+                conn.executemany(
+                    "INSERT INTO correlations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    batch,
+                )
+                batch.clear()
+        if batch:
+            conn.executemany(
+                "INSERT INTO correlations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                batch,
+            )
+            batch.clear()
+
+        conn.execute("CREATE INDEX idx_ph_score ON correlations(score DESC, id ASC)")
+        conn.execute("CREATE INDEX idx_ph_impact ON correlations(impact_rank, score DESC, id ASC)")
+        conn.execute("CREATE INDEX idx_ph_pos ON correlations(chrom_ord, pos, id)")
+        conn.execute("CREATE INDEX idx_ph_tier ON correlations(tier)")
+        conn.execute("CREATE INDEX idx_ph_species ON correlations(species_low)")
+        conn.execute("CREATE INDEX idx_ph_chrom ON correlations(chrom)")
+        conn.execute("INSERT INTO meta VALUES ('src_sig', ?)", (src_sig,))
+        conn.execute("INSERT INTO meta VALUES ('total_all', ?)", (str(total),))
+        conn.commit()
+    finally:
+        conn.close()
+    os.replace(tmp_path, db_path)
+    return total
+
+
+def _ensure_correlations_sqlite(json_path: str) -> Optional[str]:
+    db_path = os.path.join(os.path.dirname(json_path), "correlations.sqlite3")
+    try:
+        st = os.stat(json_path)
+    except OSError:
+        return None
+    src_sig = f"v2:{st.st_size}:{st.st_mtime_ns}"
+    with _get_corr_sqlite_lock(db_path):
+        if os.path.isfile(db_path):
+            try:
+                conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+                try:
+                    row = conn.execute("SELECT val FROM meta WHERE key='src_sig'").fetchone()
+                    if row and row[0] == src_sig:
+                        return db_path
+                finally:
+                    conn.close()
+            except Exception:
+                pass
+        _write_correlations_sqlite(db_path, _iter_json_array_objects(json_path), src_sig)
+        return db_path
+
+
+def _build_corr_sql_where(
+    tier: str = "ALL",
+    trait_cat: str = "ALL",
+    source_scope: str = "ALL",
+    impact: str = "ALL",
+    chrom: str = "ALL",
+    search: str = "",
+    species: str = "ALL",
+) -> tuple[str, list[Any]]:
+    t = (tier or "ALL").upper()
+    tc = trait_cat or "ALL"
+    if tc == "leaf_pigment":
+        tc = "leaf_chloroplast"
+    ss = (source_scope or "ALL").lower()
+    imp = (impact or "ALL").upper()
+    sp = (species or "ALL").lower()
+    kw = (search or "").strip().lower()
+
+    clauses: list[str] = []
+    params: list[Any] = []
+    if t == "SA":
+        clauses.append("tier IN ('S', 'A')")
+    elif t in ("S", "A", "B", "C"):
+        clauses.append("tier = ?")
+        params.append(t)
+    if tc != "ALL":
+        if tc == "stress":
+            clauses.append("(INSTR(trait_cats, '|biotic_stress|') > 0 OR INSTR(trait_cats, '|abiotic_stress|') > 0)")
+        else:
+            clauses.append("INSTR(trait_cats, ?) > 0")
+            params.append(f"|{tc}|")
+    if sp != "all":
+        clauses.append("species_low = ?")
+        params.append(sp)
+
+    if ss == "cloned_only":
+        clauses.append("match_type IN ('cloned_verified', 'oryzabase_trait')")
+    elif ss == "funrice":
+        clauses.append("INSTR(sources_pipe, '|FunRiceGenes|') > 0")
+    elif ss == "oryzabase":
+        clauses.append("INSTR(sources_pipe, '|Oryzabase|') > 0")
+    elif ss == "tair":
+        clauses.append("INSTR(sources_pipe, '|TAIR/Araport11|') > 0")
+    elif ss == "maizegdb":
+        clauses.append("(INSTR(sources_pipe, '|MaizeGDB|') > 0 OR INSTR(sources_pipe, '|NCBI Maize|') > 0)")
+    elif ss == "sgn":
+        clauses.append("INSTR(sources_pipe, '|SGN Tomato|') > 0")
+    elif ss == "soybase":
+        clauses.append("INSTR(sources_pipe, '|SoyBase|') > 0")
+    elif ss == "custom":
+        clauses.append("has_custom = 1")
+
+    if imp == "CODING":
+        clauses.append("impact IN ('HIGH', 'MODERATE')")
+    elif imp in ("HIGH", "MODERATE", "LOW", "MODIFIER"):
+        clauses.append("impact = ?")
+        params.append(imp)
+    if chrom and chrom != "ALL":
+        clauses.append("chrom = ?")
+        params.append(chrom)
+    if kw:
+        clauses.append("INSTR(search_blob, ?) > 0")
+        params.append(kw)
+
+    where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    return where_sql, params
+
+
+def _query_correlations_sqlite(
+    db_path: str,
+    tier: str,
+    trait_cat: str,
+    source_scope: str,
+    impact: str,
+    chrom: str,
+    search: str,
+    sort_by: str,
+    page: int,
+    page_size: int,
+    species: str,
+) -> dict[str, Any]:
+    where_sql, params = _build_corr_sql_where(tier, trait_cat, source_scope, impact, chrom, search, species)
+    if sort_by == "pos":
+        order_sql = "ORDER BY chrom_ord ASC, pos ASC, id ASC"
+    elif sort_by == "impact":
+        order_sql = "ORDER BY impact_rank ASC, score DESC, id ASC"
+    else:
+        order_sql = "ORDER BY id ASC"
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=15)
+    try:
+        meta_row = conn.execute("SELECT val FROM meta WHERE key='total_all'").fetchone()
+        total_all = int(meta_row[0]) if meta_row else 0
+        if where_sql:
+            total = int(conn.execute(f"SELECT COUNT(*) FROM correlations {where_sql}", params).fetchone()[0])
+        else:
+            total = total_all
+        page_size = max(10, min(200, int(page_size)))
+        total_pages = max(1, math.ceil(total / page_size))
+        page = max(1, min(total_pages, int(page)))
+        offset = (page - 1) * page_size
+        raw_rows = conn.execute(
+            f"SELECT raw_json FROM correlations {where_sql} {order_sql} LIMIT ? OFFSET ?",
+            [*params, page_size, offset],
+        ).fetchall()
+        items = [json.loads(r[0]) for r in raw_rows]
+    finally:
+        conn.close()
+
+    return {
+        "total": total,
+        "total_all": total_all,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "items": items,
+    }
+
+
+def _iter_correlations_sqlite(
+    db_path: str,
+    tier: str,
+    trait_cat: str,
+    source_scope: str,
+    impact: str,
+    chrom: str,
+    search: str,
+    species: str,
+):
+    where_sql, params = _build_corr_sql_where(tier, trait_cat, source_scope, impact, chrom, search, species)
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
+    try:
+        cur = conn.execute(f"SELECT raw_json FROM correlations {where_sql} ORDER BY id ASC", params)
+        while True:
+            rows = cur.fetchmany(1000)
+            if not rows:
+                break
+            for (raw,) in rows:
+                yield json.loads(raw)
+    finally:
+        conn.close()
+
+
+def _filter_correlations(*args, **kwargs):
+    return list(_iter_filtered_correlations(*args, **kwargs))
 
 
 def query_phenotype_correlations(
@@ -1585,9 +2543,16 @@ def query_phenotype_correlations(
     path = os.path.join(out_dir, "phenotype", "correlations.json")
     if not os.path.isfile(path):
         return {"total": 0, "total_all": 0, "page": 1, "page_size": page_size, "total_pages": 1, "items": []}
-    with open(path, "r", encoding="utf-8") as fh:
-        rows = json.load(fh)
 
+    db_path = os.path.join(out_dir, "phenotype", "correlations.sqlite3")
+    if os.path.isfile(db_path) or os.path.getsize(path) >= CORR_SQLITE_THRESHOLD_BYTES:
+        ensured = _ensure_correlations_sqlite(path)
+        if ensured:
+            return _query_correlations_sqlite(
+                ensured, tier, trait_cat, source_scope, impact, chrom, search, sort_by, page, page_size, species
+            )
+
+    rows = load_json(path)
     filtered = _filter_correlations(rows, tier, trait_cat, source_scope, impact, chrom, search, species=species)
     if sort_by == "pos":
         filtered.sort(key=lambda r: (_chrom_sort_key(r.get("chrom", "")), r.get("pos", 0)))
@@ -1609,7 +2574,7 @@ def query_phenotype_correlations(
     }
 
 
-def export_phenotype_correlations_csv(
+def stream_phenotype_correlations_csv(
     out_dir: str,
     tier: str = "ALL",
     trait_cat: str = "ALL",
@@ -1618,13 +2583,18 @@ def export_phenotype_correlations_csv(
     chrom: str = "ALL",
     search: str = "",
     species: str = "ALL",
-) -> tuple[str, bytes]:
+):
     path = os.path.join(out_dir, "phenotype", "correlations.json")
-    rows = []
-    if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as fh:
-            rows = json.load(fh)
-    filtered = _filter_correlations(rows, tier, trait_cat, source_scope, impact, chrom, search, species=species)
+    db_path = os.path.join(out_dir, "phenotype", "correlations.sqlite3")
+    if os.path.isfile(path) and (os.path.isfile(db_path) or os.path.getsize(path) >= CORR_SQLITE_THRESHOLD_BYTES):
+        ensured = _ensure_correlations_sqlite(path)
+        if ensured:
+            filtered = _iter_correlations_sqlite(ensured, tier, trait_cat, source_scope, impact, chrom, search, species)
+        else:
+            filtered = _iter_filtered_correlations(load_json(path), tier, trait_cat, source_scope, impact, chrom, search, species=species)
+    else:
+        rows = load_json(path) if os.path.isfile(path) else []
+        filtered = _iter_filtered_correlations(rows, tier, trait_cat, source_scope, impact, chrom, search, species=species)
     headers = [
         "correlation_tier", "correlation_score", "evidence_note",
         "species_zh", "symbol", "locus_id", "msu_id", "rap_id", "gene_id",
@@ -1632,10 +2602,11 @@ def export_phenotype_correlations_csv(
         "chrom", "pos", "ref", "alt", "var_type", "genotype_summary", "genetic_tag",
         "impact", "effect", "effect_zh", "hgvs_c", "hgvs_p",
     ]
-    buf = io.StringIO()
-    w = csv.DictWriter(buf, fieldnames=headers, extrasaction="ignore")
-    w.writeheader()
-    for r in filtered:
-        w.writerow(r)
     tag = f"{trait_cat}_{tier}".replace("/", "_")
-    return f"genotype_phenotype_{tag}.csv", ("\ufeff" + buf.getvalue()).encode("utf-8")
+    return f"genotype_phenotype_{tag}.csv", csv_chunks(headers, filtered, dict_rows=True)
+
+
+def export_phenotype_correlations_csv(*args, **kwargs):
+    filename, chunks = stream_phenotype_correlations_csv(*args, **kwargs)
+    return filename, b"".join(chunks)
+

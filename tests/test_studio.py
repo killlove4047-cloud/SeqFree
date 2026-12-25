@@ -10,8 +10,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -603,7 +607,9 @@ class TestCompareAnalyzer(unittest.TestCase):
                     "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n"
                     "##FORMAT=<ID=DP,Number=1,Type=Integer,Description=\"Depth\">\n"
                     "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tWT_Line\n"
+                    "Chr1\t13\t.\tC\t.\t99\tPASS\t.\tGT:DP\t0/0:30\n"
                     "Chr1\t16\t.\tG\tA\t99\tPASS\t.\tGT:DP\t1/1:30\n"
+                    "Chr1\t22\t.\tG\t.\t99\tPASS\t.\tGT:DP\t0/0:30\n"
                 )
             # 待测材料 VCF 含：
             # 1) pos 16 G>A (1/1，与 WT 相同背景，应被自动剔除)
@@ -897,15 +903,22 @@ class TestExpressMailMode(unittest.TestCase):
             with open(mut_vcf, "w", encoding="utf-8") as fh:
                 fh.write(vcf_hdr + "Chr1\t200\t.\tC\tT\t99\tPASS\t.\tGT:DP:AD\t1/1:30:0,30\n")
 
-            res2 = analyze_express_attachments(paths=[mut_vcf, wt_vcf], intent="mutmap")
+            ref_fa = os.path.join(tmp, "ref.fa")
+            ref_gff = os.path.join(tmp, "ref.gff3")
+            with open(ref_fa, "w", encoding="utf-8") as fh:
+                fh.write(">Chr1\n" + "ACGT" * 100 + "\n")
+            with open(ref_gff, "w", encoding="utf-8") as fh:
+                fh.write("##gff-version 3\nChr1\t.\tgene\t1\t400\t.\t+\t.\tID=G1\n")
+
+            res2 = analyze_express_attachments(paths=[mut_vcf, wt_vcf, ref_fa, ref_gff], intent="mutmap")
             self.assertTrue(res2["ready"])
             self.assertEqual(res2["recommendation"]["mode"], "compare")
             self.assertEqual(res2["recommendation"]["compare_input_mode"], "two_vcf")
             self.assertEqual(res2["recommendation"]["wt_vcf_path"], wt_vcf)
             self.assertEqual(res2["recommendation"]["vcf_path"], mut_vcf)
 
-            # 3) 仅拖入 1 个单样本 VCF：自动转 single_vcf_vs_ref，不报错卡住
-            res3 = analyze_express_attachments(paths=[mut_vcf], intent="mutmap")
+            # 3) 仅拖入 1 个单样本 VCF（配齐 FASTA+GFF3）：自动转 single_vcf_vs_ref，不报错卡住
+            res3 = analyze_express_attachments(paths=[mut_vcf, ref_fa, ref_gff], intent="mutmap")
             self.assertTrue(res3["ready"])
             self.assertEqual(res3["recommendation"]["mode"], "compare")
             self.assertEqual(res3["recommendation"]["compare_input_mode"], "single_vcf_vs_ref")
@@ -987,6 +1000,73 @@ class TestWslAutoInstaller(unittest.TestCase):
             st = inst.get_status()
             self.assertEqual(st["state"], "idle")
             self.assertEqual(len(st["stages"]), 5)
+
+    def test_new_release_ignores_legacy_auto_setup_marker(self):
+        class FakeThread:
+            def __init__(self, *args, **kwargs):
+                self.started = False
+            def start(self):
+                self.started = True
+            def is_alive(self):
+                return self.started
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Markers from earlier versions must not suppress this repair release.
+            for name in (".wsl-auto-setup-attempted", ".wsl-auto-setup-attempted-1.3.16"):
+                with open(os.path.join(tmp, name), "w", encoding="ascii") as fh:
+                    fh.write("old")
+            with patch("app.wsl_installer.sys.platform", "win32"), patch("app.wsl_installer.threading.Thread", FakeThread):
+                inst = WslAutoInstaller(project_root=PROJECT_ROOT, runs_dir=tmp)
+                st = inst.start(automatic=True)
+            self.assertEqual(st["state"], "running")
+            self.assertTrue(st["started_at"])
+            self.assertTrue(os.path.exists(os.path.join(tmp, f".wsl-auto-setup-attempted-{__import__('app').__version__}")))
+
+    def test_manual_retry_clears_current_release_auto_marker(self):
+        class FakeThread:
+            def __init__(self, *args, **kwargs):
+                self.started = False
+            def start(self):
+                self.started = True
+            def is_alive(self):
+                return self.started
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, f".wsl-auto-setup-attempted-{__import__('app').__version__}")
+            with open(marker, "w", encoding="ascii") as fh:
+                fh.write("old")
+            with patch("app.wsl_installer.threading.Thread", FakeThread):
+                inst = WslAutoInstaller(project_root=PROJECT_ROOT, runs_dir=tmp)
+                st = inst.start(automatic=False)
+            self.assertEqual(st["state"], "running")
+            self.assertFalse(os.path.exists(marker))
+
+    def test_external_command_timeout_returns_control(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inst = WslAutoInstaller(project_root=PROJECT_ROOT, runs_dir=tmp)
+            started = time.monotonic()
+            rc = inst._run_stream([sys.executable, "-c", "import time; time.sleep(2)"], timeout_sec=0.15)
+            elapsed = time.monotonic() - started
+            self.assertEqual(rc, 124)
+            self.assertLess(elapsed, 1.5)
+
+    def test_home_initialization_does_not_wait_for_history(self):
+        js_path = os.path.join(PROJECT_ROOT, "app", "static", "app.js")
+        with open(js_path, encoding="utf-8") as fh:
+            source = fh.read()
+        init_start = source.index("async function init()")
+        init_end = source.index("\n  async function refreshReusableBams()", init_start)
+        init_source = source[init_start:init_end]
+        self.assertIn("renderExpressAnalysisUI();", init_source)
+        self.assertNotIn("await refreshJobList()", init_source)
+        self.assertIn("refreshJobList()", init_source)
+
+    def test_first_run_guide_does_not_make_workbench_inert(self):
+        guide_path = os.path.join(PROJECT_ROOT, "app", "static", "guide.js")
+        with open(guide_path, encoding="utf-8") as fh:
+            source = fh.read()
+        self.assertNotIn("child.inert = true", source)
+        self.assertIn('button?.id === "btn-express-send"', source)
 
 
 class TestHardwareCheck(unittest.TestCase):
@@ -1193,9 +1273,13 @@ class TestReuseWtBamAndSingleBulkMutMap(unittest.TestCase):
                 with _gz.open(p, "wt", encoding="utf-8") as fh:
                     fh.write("@read1/1\n" + "A" * 100 + "\n+\n" + "I" * 100 + "\n")
 
-            # 1. 复用 WT BAM + 1 组突变池 FASTQ
+            gff = os.path.join(tmp, "ref.gff3")
+            with open(gff, "w", encoding="utf-8") as fh:
+                fh.write("##gff-version 3\nChr1\t.\tgene\t1\t200\t.\t+\t.\tID=G1\n")
+
+            # 1. 复用 WT BAM + 1 组突变池 FASTQ（配齐 FASTA+GFF3）
             res_bam = analyze_express_attachments(
-                paths=[fa],
+                paths=[fa, gff],
                 wt_paths=[bam],
                 mut_paths=[r1, r2],
                 intent="mutmap",
@@ -1207,7 +1291,7 @@ class TestReuseWtBamAndSingleBulkMutMap(unittest.TestCase):
 
             # 2. 无亲本单混池 FASTQ
             res_sb_fq = analyze_express_attachments(
-                paths=[fa],
+                paths=[fa, gff],
                 wt_paths=[],
                 mut_paths=[r1, r2],
                 intent="mutmap",
@@ -1216,11 +1300,11 @@ class TestReuseWtBamAndSingleBulkMutMap(unittest.TestCase):
             self.assertTrue(res_sb_fq["ready"])
             self.assertTrue(res_sb_fq["single_bulk_vs_ref"])
             self.assertTrue(res_sb_fq["recommendation"]["single_bulk_vs_ref"])
-            self.assertTrue(res_sb_fq["recommendation"]["ems_only"])
+            self.assertFalse(res_sb_fq["recommendation"]["ems_only"])
 
             # 3. 无亲本单混池 VCF
             res_sb_vcf = analyze_express_attachments(
-                paths=[single_vcf, fa],
+                paths=[single_vcf, fa, gff],
                 intent="mutmap",
                 single_bulk_vs_ref=True,
             )

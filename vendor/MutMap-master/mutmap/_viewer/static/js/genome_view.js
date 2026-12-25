@@ -796,7 +796,7 @@
     const { regions } = computeManhattanLayout(dataset, analysis, Math.max(100, wEst - 62));
     const peakChromSet = new Set((analysis && analysis.intervals ? analysis.intervals : []).map((iv) => iv.chrom));
     const xLabelPlan = planOverviewXLabels(regions, 48, Math.max(100, wEst - 62), state && state.selectedChrom, peakChromSet);
-    const cssHeight = xLabelPlan.rotated ? 132 + xLabelPlan.padBottom : 156;
+    const cssHeight = state && state.plotScope === "genome" ? 340 + (xLabelPlan.rotated ? xLabelPlan.padBottom - 50 : 0) : (xLabelPlan.rotated ? 132 + xLabelPlan.padBottom : 156);
     const { ctx, w, h } = resizeHiDpiCanvas(canvas, cssHeight);
     canvas._chrRegions = renderOverviewToCtx(ctx, w, h, dataset, analysis, state);
   }

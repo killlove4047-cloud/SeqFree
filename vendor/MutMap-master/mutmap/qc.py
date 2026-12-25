@@ -15,8 +15,8 @@ from mutmap.exec import timestamp
 
 def _open_maybe_gz(path):
     if path.endswith('.gz') or path.endswith('.bgz'):
-        return gzip.open(path, 'rt', errors='replace')
-    return open(path, 'r', errors='replace')
+        return gzip.open(path, 'rb')
+    return open(path, 'rb')
 
 
 def _sample_single_fastq(path, max_reads=50000):
@@ -38,13 +38,10 @@ def _sample_single_fastq(path, max_reads=50000):
             n = len(seq)
             lens.append(n)
             total_bases += n
-            gc += seq.count('G') + seq.count('C')
-            for ch in qual:
-                q = ord(ch) - 33
-                if q >= 20:
-                    q20 += 1
-                    if q >= 30:
-                        q30 += 1
+            gc += seq.count(b'G') + seq.count(b'C')
+            q_arr = np.frombuffer(qual, dtype=np.uint8)
+            q20 += int(np.count_nonzero(q_arr >= 53))
+            q30 += int(np.count_nonzero(q_arr >= 63))
     if not lens:
         return {'n_reads': 0, 'mean_len': 0.0, 'min_len': 0, 'max_len': 0, 'q20': 0, 'q30': 0, 'gc': 0, 'bases': 0}
     return {

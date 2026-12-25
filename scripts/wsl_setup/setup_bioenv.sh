@@ -13,6 +13,61 @@ SOLVER_BIN=""
 
 trap 'rc=$?; echo "[ERROR] setup_bioenv.sh line ${BASH_LINENO[0]:-?} failed (rc=$rc): ${BASH_COMMAND} | CONDA_ROOT=${CONDA_ROOT:-none} | PATH=$PATH" >&2; exit "$rc"' ERR
 
+# 离线一体化极速通道：若存在随包内置或本地缓存的纯净生信工具包，解压即用（零联网、2-5 秒完成）
+if [ "$(uname -m 2>/dev/null || echo '')" = "x86_64" ] && command -v tar >/dev/null 2>&1; then
+    OFFLINE_BIOENV_TAR="${BIOENV_OFFLINE_TAR:-}"
+    if [ -z "$OFFLINE_BIOENV_TAR" ] || [ ! -s "$OFFLINE_BIOENV_TAR" ]; then
+        OFFLINE_BIOENV_TAR=""
+        PARENT_ROOT="$(cd "$SCRIPT_DIR/../.." 2>/dev/null && pwd || true)"
+        for cand_tar in \
+            "${PARENT_ROOT:+$PARENT_ROOT/wsl_offline_cache/seqfree-bioenv-linux-x86_64.tar.gz}" \
+            "/mnt/d/WSL/cache/seqfree-bioenv-linux-x86_64.tar.gz" \
+            "/mnt/e/WSL/cache/seqfree-bioenv-linux-x86_64.tar.gz" \
+            "/mnt/f/WSL/cache/seqfree-bioenv-linux-x86_64.tar.gz" \
+            "/mnt/g/WSL/cache/seqfree-bioenv-linux-x86_64.tar.gz" \
+            "/mnt/c/WSL/cache/seqfree-bioenv-linux-x86_64.tar.gz"; do
+            if [ -n "$cand_tar" ] && [ -s "$cand_tar" ]; then
+                OFFLINE_BIOENV_TAR="$cand_tar"
+                break
+            fi
+        done
+    fi
+    if [ -n "$OFFLINE_BIOENV_TAR" ] && [ -s "$OFFLINE_BIOENV_TAR" ]; then
+        if [ "${PHENOBSA_UI_LANG:-zh}" = en ]; then
+            echo "[Offline Fast Path] Found bundled bioinformatics tools: $OFFLINE_BIOENV_TAR"
+        else
+            echo "[离线极速通道] 检测到随包内置生信工具链，正在直接解压部署（无需联网）..."
+        fi
+        TARGET_ENV_DIR="$HOME/miniforge3/envs/$ENV_NAME"
+        mkdir -p "$TARGET_ENV_DIR"
+        if tar -xzf "$OFFLINE_BIOENV_TAR" -C "$TARGET_ENV_DIR"; then
+            export PATH="$TARGET_ENV_DIR/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+            if fastp --version >/dev/null 2>&1 \
+                && samtools --version >/dev/null 2>&1 \
+                && bcftools --version >/dev/null 2>&1 \
+                && tabix --version >/dev/null 2>&1 \
+                && (command -v minibwa >/dev/null 2>&1 || command -v bwa-mem2 >/dev/null 2>&1 || command -v bwa >/dev/null 2>&1); then
+                fastp --version
+                samtools --version | head -n 1
+                bcftools --version | head -n 1
+                command -v tabix
+                command -v minibwa || command -v bwa-mem2 || command -v bwa
+                echo ""
+                if [ "${PHENOBSA_UI_LANG:-zh}" = en ]; then
+                    echo "[Complete] Offline environment $ENV_NAME ready (zero download)."
+                else
+                    echo "[完成] 离线生信环境 $ENV_NAME 已极速就绪（零联网下载）！现在可在 SeqFree 中一键运行。"
+                fi
+                exit 0
+            fi
+            echo "[提示] 离线生信包校验未通过，自动回退至常规在线安装流程..." >&2
+        else
+            echo "[提示] 离线生信包解压失败，自动回退至常规在线安装流程..." >&2
+        fi
+        export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    fi
+fi
+
 if [ "${PHENOBSA_UI_LANG:-zh}" = en ]; then
     echo "[1/3] Checking prerequisites and Conda / Mamba..."
 else
@@ -77,13 +132,6 @@ if [ -z "$CONDA_ROOT" ]; then
             echo "检测到本地预下载缓存，直接离线安装 Miniforge3..."
         fi
         bash "$MINIFORGE_CACHE_SH" -b -u -p "$HOME/miniforge3"
-    elif [ -s "/mnt/d/WSL/cache/Miniforge3-Linux-x86_64.sh" ]; then
-        if [ "${PHENOBSA_UI_LANG:-zh}" = en ]; then
-            echo "Installing Miniforge3 from the local cache..."
-        else
-            echo "检测到本地预下载缓存，直接离线安装 Miniforge3..."
-        fi
-        bash "/mnt/d/WSL/cache/Miniforge3-Linux-x86_64.sh" -b -u -p "$HOME/miniforge3"
     else
         download_file "https://mirrors.tuna.tsinghua.edu.cn/github-release/conda-forge/miniforge/LatestRelease/Miniforge3-Linux-x86_64.sh" /tmp/miniforge.sh \
             || download_file "https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh" /tmp/miniforge.sh
@@ -155,5 +203,5 @@ echo ""
 if [ "${PHENOBSA_UI_LANG:-zh}" = en ]; then
     echo "[Complete] Environment $ENV_NAME ready. Select Check environment to enable local runs."
 else
-    echo "[完成] 上游环境 $ENV_NAME 已就绪！现在可在 MutMap Studio 点击「重新检测环境」并一键端到端运行。"
+    echo "[完成] 上游环境 $ENV_NAME 已就绪！现在可在 SeqFree 点击「重新检测环境」并开始运行。"
 fi

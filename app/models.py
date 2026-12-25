@@ -10,14 +10,27 @@ class VcfInspectRequest(BaseModel):
 
 class FileDialogRequest(BaseModel):
     language: Literal["zh", "en"] = "zh"
-    kind: Literal["vcf", "fastq", "fasta", "gff", "csv", "bam", "folder"] = "vcf"
+    kind: Literal["vcf", "fastq", "fasta", "gff", "bed", "csv", "bam", "transgene_sample", "vector", "folder"] = "vcf"
     initial_dir: Optional[str] = None
+
+
+class EditingTargetInput(BaseModel):
+    name: str = Field(default="", description="靶点/基因名称（如 OsDEP1_sg1）")
+    sgrna: str = Field(default="", description="靶点 / sgRNA spacer 序列（如 20 bp）")
+    pam: str = Field(default="NGG", description="PAM 序列（支持 IUPAC 简并碱基，如 NGG / TTTV / NRG / NGA，可留空）")
+    pam_side: Literal["3prime", "5prime"] = Field(default="3prime", description="PAM 位于 3' 端（SpCas9）或 5' 端（Cas12a）")
+    locus: str = Field(default="", description="可选参考坐标（如 Chr09:16410200-16410223 或 Chr09:16410217）")
+    window_bp: int = Field(default=20, ge=0, le=500, description="靶点上下游编辑判定窗口 (bp)")
 
 
 class FastqInspectRequest(BaseModel):
     r1_path: str = Field(..., description="R1 FASTQ / FQ.GZ 文件路径")
     r2_path: str = Field(..., description="R2 FASTQ / FQ.GZ 文件路径")
     data_type: Literal["raw", "clean"] = Field(default="raw", description="测序数据类型：raw（原始下机）或 clean（已去接头）")
+
+
+class FastqDetectTypeRequest(BaseModel):
+    pairs: list[list[str]] = Field(default_factory=list, description="待抽检的双端 FASTQ 路径对列表 [[r1, r2], ...]")
 
 
 class UpstreamConfigRequest(BaseModel):
@@ -36,13 +49,32 @@ class UpstreamConfigRequest(BaseModel):
     run_fastp: Optional[bool] = Field(default=None, description="留空按数据类型决定，Raw 开启，Clean 跳过")
     keep_clean_fastq: bool = Field(default=False, description="需要保留 fastp 清洗后的双端 FASTQ 时分步处理")
     parallel_samples: bool = Field(default=True, description="资源充足时允许两样本并行")
-    aligner: Literal["minibwa", "bwa-mem2", "bwa"] = "minibwa"
+    aligner: Literal["auto", "minibwa", "bwa-mem2", "bwa"] = "auto"
+    force_aligner: bool = Field(default=False, description="是否跳过大基因组 (>=1 Gb) 自动切换 bwa 保护")
     threads: int = Field(default=0, ge=0, le=256, description="0 表示自动按本机 CPU 核数自适应拉满多线程")
     sort_mem: str = Field(default="auto", pattern=r"(?i)^(auto|[1-9][0-9]{0,5}[MG])$")
     min_mq: int = Field(default=40, ge=0, le=60)
     min_bq: int = Field(default=18, ge=0, le=40)
     adjust_mq: int = Field(default=50, ge=0, le=100)
     skip_indels: bool = Field(default=False)
+    capture_mode: Literal["wgs", "exome"] = Field(
+        default="wgs",
+        description="测序策略：wgs（全基因组）或 exome（外显子捕获/靶向测序）",
+    )
+    target_bed_path: Optional[str] = Field(
+        default=None,
+        description="可选：外显子/靶向捕获 BED 文件；留空时自动从 GFF3 提取外显子 ±target_padding bp",
+    )
+    target_padding: int = Field(
+        default=200,
+        ge=0,
+        le=2000,
+        description="外显子模式自动提取时的上下游侧翼外扩碱基数 (bp)",
+    )
+    skip_markdup: bool = Field(
+        default=False,
+        description="是否跳过 PCR 去重（扩增子捕获/多重 PCR 面板开启；液相杂交捕获保持关闭）",
+    )
     fastp_strict_order: bool = Field(
         default=False,
         description="是否强制 fastp 流式单线程以保证严格比特级读段顺序；关闭时启用多线程流式提速",
@@ -67,8 +99,12 @@ class UpstreamConfigRequest(BaseModel):
     # 下游衔接参数（WSL2 端到端运行时自动传给下游分析）
     n_bulk: int = Field(default=20, ge=1, le=5000)
     n_wt_bulk: Optional[int] = Field(default=20, ge=1, le=5000)
-    include_indel: bool = Field(default=False)
+    include_indel: Optional[bool] = Field(
+        default=None,
+        description="下游分析是否纳入 InDel；留空时材料对比模式随 !skip_indels 默认启用，MutMap 模式默认关闭",
+    )
     multi_method: bool = Field(default=True)
+    editing_targets: list[EditingTargetInput] = Field(default_factory=list, description="可选：基因编辑靶点/PAM 列表（支持多基因编辑多位点验证）")
 
 
 class OpenExplorerRequest(BaseModel):
@@ -77,6 +113,17 @@ class OpenExplorerRequest(BaseModel):
 
 class GenomeStorageRequest(BaseModel):
     storage_dir: str = Field(..., description="参考基因组本地保存根目录")
+
+
+class ReferenceAnnotationGuessRequest(BaseModel):
+    fasta_path: str = Field(..., min_length=1, description="本机参考基因组 FASTA 文件绝对路径")
+
+
+
+class GenomeLocalBindRequest(BaseModel):
+    fasta_path: str = Field(..., description="本地参考基因组 FASTA 文件路径")
+    gff_path: Optional[str] = Field(default=None, description="可选：本地基因注释 GFF3/GTF 文件路径")
+    name: Optional[str] = Field(default=None, description="可选：自定义参考基因组显示名称")
 
 
 class VcfArchiveDirRequest(BaseModel):
@@ -91,6 +138,7 @@ class PhenotypeImportRequest(BaseModel):
 
 
 class ExpressAnalyzeRequest(BaseModel):
+    auto_mode: bool = True
     paths: list[str] = Field(default_factory=list, description="用户添加/拖入的通用附件本地路径列表")
     wt_paths: list[str] = Field(default_factory=list, description="用户显式指定的野生型亲本/对照文件路径列表（支持 FASTQ / VCF / 复用 BAM）")
     mut_paths: list[str] = Field(default_factory=list, description="用户显式指定的 F2 突变株混池/待测材料文件路径列表")
@@ -102,6 +150,10 @@ class ExpressAnalyzeRequest(BaseModel):
         default=False,
         description="是否启用无亲本单混池 MutMap (vs Reference) 模式",
     )
+    selected_genome_id: Optional[str] = Field(
+        default=None,
+        description="前端已选定的基因组库品种 ID（用于单材料/无亲本直比参考基因组时同步校验）",
+    )
 
 
 class MultiFileDialogRequest(BaseModel):
@@ -112,10 +164,10 @@ class MultiFileDialogRequest(BaseModel):
 
 class JobCreateRequest(BaseModel):
     name: str = Field(default="", description="任务显示名称")
-    vcf_path: str = Field(..., description="输入 VCF / VCF.GZ 路径（材料对比 two_vcf 模式下为待测材料 VCF）")
-    mode: Literal["mutmap", "mutmap_plus", "compare"] = Field(
+    vcf_path: str = Field(default="", description="输入 VCF / VCF.GZ 路径（材料对比 two_vcf 模式下为待测材料 VCF；two_genomes 模式下可留空）")
+    mode: Literal["mutmap", "mutmap_plus", "compare", "transgene"] = Field(
         default="mutmap",
-        description="mutmap（亲本 vs 突变池）、mutmap_plus（野生型池 vs 突变池）或 compare（任意材料/品种 vs 野生型对比突变分析）",
+        description="mutmap（亲本 vs 突变池）、mutmap_plus（野生型池 vs 突变池）、compare（材料对比）或 transgene（转基因与 T-DNA 检测）",
     )
     sample1_index: int = Field(default=0, ge=0, description="亲本 / 野生型对照所在样本列索引（0-based）")
     sample2_index: int = Field(default=1, ge=0, description="突变体池 / 待测材料所在样本列索引（0-based）")
@@ -123,11 +175,18 @@ class JobCreateRequest(BaseModel):
     sample2_name: Optional[str] = None
 
     # 材料对比模式专属参数（mode == 'compare' 时生效）
-    compare_input_mode: Literal["joint_vcf", "two_vcf", "single_vcf_vs_ref"] = Field(
+    compare_input_mode: Literal["joint_vcf", "two_vcf", "single_vcf_vs_ref", "two_genomes"] = Field(
         default="joint_vcf",
-        description="joint_vcf（多样本 VCF 选两列）/ two_vcf（两个独立 VCF）/ single_vcf_vs_ref（单样本对比参考基因组）",
+        description="joint_vcf（多样本 VCF 选两列）/ two_vcf（两个独立 VCF）/ single_vcf_vs_ref（单样本对比参考基因组）/ two_genomes（两个组装基因组直接对比）",
     )
     wt_vcf_path: Optional[str] = Field(default=None, description="two_vcf 模式下的野生型对照 VCF 路径")
+    ref_genome_path: Optional[str] = Field(default=None, description="双基因组对比：基准品种 A 组装基因组 FASTA 路径")
+    query_genome_path: Optional[str] = Field(default=None, description="双基因组对比：对比品种 B 组装基因组 FASTA 路径")
+    genome_align_preset: Literal["asm5", "asm10", "asm20"] = Field(default="asm5", description="双基因组比对分歧度预设")
+    genome_min_mapq: int = Field(default=20, ge=0, le=60, description="双基因组比对最小 MAPQ")
+    genome_min_block_len: int = Field(default=1000, ge=0, le=1000000, description="双基因组比对最小共线性块长度 (bp)")
+    genome_max_indel_len: int = Field(default=1000, ge=1, le=100000, description="双基因组比对纳入 VCF 的最大单条 InDel 长度 (bp)")
+    genome_engine: Literal["auto", "minimap2_wsl", "python_native"] = Field(default="auto", description="双基因组比对引擎")
     compare_min_depth: int = Field(default=5, ge=0, le=5000, description="材料对比最小测序深度过滤")
     compare_min_qual: float = Field(default=20.0, ge=0.0, description="材料对比最小 QUAL 过滤")
     compare_min_alt_af: float = Field(default=0.2, ge=0.0, le=1.0, description="待测材料最小 ALT 支持率")
@@ -138,6 +197,7 @@ class JobCreateRequest(BaseModel):
         description="target_mutations（待测材料新增突变）/ all_diff（包含野生型独有差异）",
     )
     compare_ems_only: bool = Field(default=False, description="是否仅保留经典 EMS 诱变类型（G>A / C>T）")
+    editing_targets: list[EditingTargetInput] = Field(default_factory=list, description="可选：基因编辑靶点/PAM 列表（支持多基因编辑多位点验证）")
 
     # 可选基因注释输入
     ref_path: Optional[str] = Field(default=None, description="参考基因组 FASTA 路径（GFF 注释时必需）")
@@ -176,7 +236,7 @@ class JobCreateRequest(BaseModel):
     chroms: Optional[str] = Field(default=None, description="仅绘制指定染色体（逗号分隔）")
     max_contigs: int = Field(default=50, ge=1, le=500, description="最多显示的 contig 数量")
     out_format: Literal["png", "svg", "pdf"] = Field(default="png", description="静态图输出格式")
-    dpi: int = Field(default=200, ge=72, le=600, description="静态图分辨率 DPI")
+    dpi: int = Field(default=300, ge=72, le=600, description="静态图分辨率 DPI")
     line_colors: str = Field(default="#007AFF,#FF9500,#FF3B30", description="均值,p95,p99 曲线颜色")
     dot_color: str = Field(default="#8E9AAF", description="散点颜色")
     igv: bool = Field(default=False, description="是否额外导出 .igv 轨道文件")
@@ -241,3 +301,42 @@ class JobSummaryResponse(BaseModel):
     has_report: bool = False
     out_dir: str
     config: dict[str, Any]
+
+
+class TransgeneSampleInput(BaseModel):
+    name: str = Field(..., min_length=1, description="株系名称（如 Line_T1_01）")
+    alignment_path: Optional[str] = Field(default=None, description="比对文件 .bam / .sam / .sam.gz 路径")
+    fastq_r1: Optional[str] = Field(default=None, description="可选 R1 FASTQ 路径")
+    fastq_r2: Optional[str] = Field(default=None, description="可选 R2 FASTQ 路径")
+
+
+class TransgeneCustomElementInput(BaseModel):
+    name: str = Field(..., min_length=1, description="自定义转基因元件/序列名称（如 pUbi_Cas9_Frag）")
+    sequence: str = Field(..., min_length=1, description="DNA 序列（ACGTN，可含空格/换行/FASTA头）")
+
+
+class TransgenePairFilesRequest(BaseModel):
+    paths: list[str] = Field(default_factory=list, description="多选文件路径列表，用于自动配对双端 FASTQ / BAM")
+
+
+class TransgeneJobRequest(BaseModel):
+    name: str = Field(default="", description="任务名称")
+    ref_path: str = Field(..., description="宿主参考基因组 FASTA 路径")
+    gff_path: Optional[str] = Field(default=None, description="可选 GFF3/GTF 注释路径（用于标注插入基因）")
+    vector_fasta_path: Optional[str] = Field(default=None, description="可选自定义载体序列路径 (.fasta / .fa / .gb / .gbk)")
+    custom_elements: list[TransgeneCustomElementInput] = Field(default_factory=list, description="用户手动添加的自定义转基因元件或载体序列")
+    use_builtin_tdna_panel: bool = Field(default=True, description="是否启用内置 46 种常用植物转基因/T-DNA 元件库")
+    wt_alignment_path: Optional[str] = Field(default=None, description="可选野生型阴性对照 BAM/SAM 路径")
+    wt_fastq_r1: Optional[str] = Field(default=None, description="可选野生型对照 R1 FASTQ 路径")
+    wt_fastq_r2: Optional[str] = Field(default=None, description="可选野生型对照 R2 FASTQ 路径")
+    data_type: Literal["clean", "raw"] = Field(default="clean", description="FASTQ 数据类型（clean 直接比对，raw 自动 fastp 质控）")
+    dedup_pcr: bool = Field(default=True, description="是否对 FASTQ 比对执行 PCR 去重")
+    host_mask_pad_bp: int = Field(default=100, ge=0, le=500, description="宿主内源同源区段两侧外扩屏蔽长度 (bp)")
+    host_endogenous_exclude_ratio: float = Field(default=0.50, ge=0.10, le=1.0, description="宿主内源高同源元件自动排除阈值比例")
+    conda_env: str = Field(default="mutmap", description="WSL2/本机生信环境名称")
+    wsl_distro: Optional[str] = Field(default=None, description="可选指定 WSL2 发行版")
+    work_drive: Optional[str] = Field(default=None, description="可选上游大文件工作盘符（Windows 如 D:）")
+    threads: int = Field(default=0, ge=0, le=128, description="可选比对线程数（0 表示自动）")
+    samples: list[TransgeneSampleInput] = Field(..., min_length=1, description="待检株系列表")
+    out_format: Literal["png", "svg", "pdf"] = Field(default="png")
+    dpi: int = Field(default=300, ge=72, le=600)
