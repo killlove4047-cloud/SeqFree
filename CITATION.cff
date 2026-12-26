@@ -5,7 +5,7 @@ title: "SeqFree: Code-Free Desktop Workbench for Routine Plant Resequencing, Gen
 version: "3.1.0"
 date-released: "2026-12-20"
 license: "GPL-3.0-or-later"
-repository-code: "https://github.com/killlove4047-cloud/PhenoBSA"
+repository-code: "https://github.com/killlove4047-cloud/SeqFree"
 doi: "10.5281/zenodo.25012994"
 authors:
   - family-names: "Sun"

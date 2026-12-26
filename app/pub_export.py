@@ -220,7 +220,7 @@ def _build_methods_template(
 
 ## Methods Paragraph (Ready for Manuscript)
 
-Transgene/T-DNA residual screening and host insertion-site mapping were performed using **SeqFree v{__version__}** (evolved from PhenoBSA v1.x; https://github.com/killlove4047-cloud/PhenoBSA; concept DOI: 10.5281/zenodo.25012994). Sequencing reads from `{n_samples}` plant line(s) were aligned against a merged reference comprising the host genome, optional transformation vector sequence, and the built-in 46-element canonical plant transgene/backbone panel. Residual elements (`PRESENT` / `FRAGMENT`), vector backbone contamination, and discordant/split-read host insertion breakpoints were quantified with wild-type endogenous homology masking when provided.
+Transgene/T-DNA residual screening and host insertion-site mapping were performed using **SeqFree v{__version__}** (evolved from PhenoBSA v1.x; https://github.com/killlove4047-cloud/SeqFree; concept DOI: 10.5281/zenodo.25012994). Sequencing reads from `{n_samples}` plant line(s) were aligned against a merged reference comprising the host genome, optional transformation vector sequence, and the built-in 46-element canonical plant transgene/backbone panel. Residual elements (`PRESENT` / `FRAGMENT`), vector backbone contamination, and discordant/split-read host insertion breakpoints were quantified with wild-type endogenous homology masking when provided.
 
 ---
 
@@ -252,7 +252,7 @@ Transgene/T-DNA residual screening and host insertion-site mapping were performe
 
 ## Methods Paragraph (Ready for Manuscript)
 
-Bulked segregant analysis and comparative variant mapping were performed using **SeqFree v{__version__}** (evolved from PhenoBSA v1.x; https://github.com/killlove4047-cloud/PhenoBSA; concept DOI: 10.5281/zenodo.25012994), built upon the MutMap v3.0.0 framework (Sugihara et al., 2022, *PeerJ* 10:e13170; Abe et al., 2012, *Nature Biotechnology* 30:174-178). For this dataset (`{name}`, mode `{mode}`), variants were filtered with a minimum read depth of `{min_depth}x` and analyzed using a `{win_kb} kb` sliding window with a `{step_kb} kb` step size, retaining `{n_kept}` variants and identifying `{n_regions}` candidate region(s). Multi-algorithm cross-validation (`SNP-index`, $G'$-value with Benjamini-Hochberg FDR, and $\\mathrm{{ED}}^4$), five-species offline phenotype linking, and Pfam/InterPro domain annotation were executed within SeqFree. Publication figures were exported at 300 DPI (`PNG`) alongside TrueType-embedded vector formats (`PDF` and `SVG`).
+Bulked segregant analysis and comparative variant mapping were performed using **SeqFree v{__version__}** (evolved from PhenoBSA v1.x; https://github.com/killlove4047-cloud/SeqFree; concept DOI: 10.5281/zenodo.25012994), built upon the MutMap v3.0.0 framework (Sugihara et al., 2022, *PeerJ* 10:e13170; Abe et al., 2012, *Nature Biotechnology* 30:174-178). For this dataset (`{name}`, mode `{mode}`), variants were filtered with a minimum read depth of `{min_depth}x` and analyzed using a `{win_kb} kb` sliding window with a `{step_kb} kb` step size, retaining `{n_kept}` variants and identifying `{n_regions}` candidate region(s). Multi-algorithm cross-validation (`SNP-index`, $G'$-value with Benjamini-Hochberg FDR, and $\\mathrm{{ED}}^4$), five-species offline phenotype linking, and Pfam/InterPro domain annotation were executed within SeqFree. Publication figures were exported at 300 DPI (`PNG`) alongside TrueType-embedded vector formats (`PDF` and `SVG`).
 
 ---
 
