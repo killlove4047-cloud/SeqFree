@@ -1,4 +1,4 @@
-SeqFree v3.1.0 — macOS 使用说明 (Apple Silicon M1–M4 & Intel Mac)
+SeqFree v3.1.1 — macOS 使用说明 (Apple Silicon M1–M4 & Intel Mac)
 =======================================================================
 
 1. 首次启动（中文 / English）

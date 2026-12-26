@@ -172,9 +172,6 @@ def parse_paf_cs_to_variants(
     ref_seqs: Optional[dict[str, str]] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     """解析 minimap2 PAF (含 cs:Z: 标签)，执行 1-to-1 主共线性去重并提取 SNP / InDel / SV。"""
-    min_ref_contig = min(ref_lengths.values()) if ref_lengths else min_block_len
-    eff_min_block_len = min(min_block_len, max(50, min_ref_contig // 2)) if min_block_len > 0 else 0
-
     blocks: list[dict[str, Any]] = []
     with open_text_auto(paf_path, "rt") as fh:
         for raw in fh:
@@ -208,7 +205,9 @@ def parse_paf_cs_to_variants(
                 continue
             if not cs_val:
                 continue
-            if mapq < min_mapq or alen < eff_min_block_len:
+            contig_len = tlen if tlen > 0 else ref_lengths.get(tname, min_block_len)
+            contig_min_block = min(min_block_len, max(50, contig_len // 2)) if min_block_len > 0 else 0
+            if mapq < min_mapq or alen < contig_min_block:
                 continue
 
             blocks.append({

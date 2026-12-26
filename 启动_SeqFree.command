@@ -77,7 +77,7 @@ fi
 
 if ! venv_deps_ready "$PY_VENV"; then
     echo "============================================================"
-    echo "  SeqFree v3.1.0 (macOS) 首次启动环境准备"
+    echo "  SeqFree v3.1.1 (macOS) 首次启动环境准备"
     echo "  共享虚拟环境：$VENV_DIR"
     echo "  提示：仅首次需约 1–3 分钟（支持断网续装），后续更新或重启均秒开！"
     echo "============================================================"
@@ -218,6 +218,6 @@ done
 
 chmod +x "$APP_DIR/app/upstream_fast.sh" 2>/dev/null || true
 
-echo "正在启动 SeqFree v3.1.0 本地工作台..."
+echo "正在启动 SeqFree v3.1.1 本地工作台..."
 SEQFREE_LAUNCHING=1
 exec "$PY_VENV" -m app.main ${1+"$@"}

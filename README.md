@@ -1,4 +1,4 @@
-# SeqFree v3.1.0
+# SeqFree v3.1.1
 
 <p align="center">
   <strong>English</strong> | <a href="README.zh-CN.md">简体中文</a>
@@ -14,7 +14,7 @@
 
 **SeqFree** is an open-source, cross-platform desktop workbench (**Windows 10/11 Portable** & **macOS Apple Silicon / Intel**) engineered to run routine plant whole-genome resequencing workflows directly on ordinary personal computers — with zero command-line scripting, no external HPC cluster, and no third-party outsourcing fees.
 
-See [CHANGELOG_3.1.0.md](CHANGELOG_3.1.0.md) for detailed release notes and [Releases](https://github.com/killlove4047-cloud/SeqFree/releases/latest) to download pre-built packages.
+See [CHANGELOG_3.1.1.md](CHANGELOG_3.1.1.md) for detailed release notes and [Releases](https://github.com/killlove4047-cloud/SeqFree/releases/latest) to download pre-built packages.
 
 ---
 
@@ -51,13 +51,13 @@ See [CHANGELOG_3.1.0.md](CHANGELOG_3.1.0.md) for detailed release notes and [Rel
 
 ### Option A · Windows Portable (Windows 10/11 x64, Bundled Python 3.12)
 
-1. Download **`SeqFree-Windows-Portable-3.1.0.zip`** from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable non-system directory with sufficient free disk space (e.g., `D:\SeqFree-3.1.0`).
+1. Download **`SeqFree-Windows-Portable-3.1.1.zip`** from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable non-system directory with sufficient free disk space (e.g., `D:\SeqFree-3.1.1`).
 2. Close any older running instance from the system tray and double-click **`Start_in_English.cmd`** (English UI) or **`SeqFree.exe`** (default).
 3. Offline VCF/BAM/SAM analysis and all built-in demos work immediately without WSL2. For local FASTQ alignment, follow the one-click WSL2 environment setup inside the workbench.
 
 ### Option B · macOS (Apple Silicon M1–M4 & Intel)
 
-1. Download **`SeqFree-macOS-3.1.0.zip`** from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable folder.
+1. Download **`SeqFree-macOS-3.1.1.zip`** from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable folder.
 2. Double-click **`Start_SeqFree_EN.command`** (English UI) or **`启动_SeqFree.command`**. On first launch, the launcher verifies Python 3.10–3.13, creates a reusable shared virtual environment at `~/.seqfree/venv-3.1` (~1–3 min once; subsequent launches and version upgrades open in seconds), and launches the local web UI.
 3. Offline VCF analysis, cultivar comparison, transgene BAM/SAM screening, and pure-NumPy two-genome diff work out of the box. For local FASTQ alignment and `minimap2` assembly comparison, run **`安装上游生信工具_macOS.command`** (or install `fastp`, `minibwa`/`bwa`, `minimap2`, `samtools`, `bcftools` via Homebrew/Conda).
 

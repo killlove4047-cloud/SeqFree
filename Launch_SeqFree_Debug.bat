@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal
-title SeqFree 3.1.0 (Debug Log Mode)
+title SeqFree 3.1.1 (Debug Log Mode)
 cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8

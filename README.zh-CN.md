@@ -1,4 +1,4 @@
-# SeqFree v3.1.0
+# SeqFree v3.1.1
 
 <p align="center">
   <a href="README.md">English</a> | <strong>简体中文</strong>
@@ -14,7 +14,7 @@
 
 **SeqFree** 是一款开源、跨平台（**Windows 10/11 便携版** & **macOS Apple Silicon / Intel**）的植物常规全基因组重测序一体化桌面软件，让科研人员无需编写命令行、无需依赖超算集群、也无需高额分析外包，即可在普通办公电脑上完成从原始测序数据到候选基因与分子标记设计的全流程分析。
 
-完整更新说明见 [CHANGELOG_3.1.0.md](CHANGELOG_3.1.0.md)，双端安装包请在 [GitHub Releases](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 直接下载。
+完整更新说明见 [CHANGELOG_3.1.1.md](CHANGELOG_3.1.1.md)，双端安装包请在 [GitHub Releases](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 直接下载。
 
 ---
 
@@ -49,13 +49,13 @@
 
 ### 方式一 · Windows 便携版（Windows 10/11 x64，内置 Python 3.12）
 
-1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-Windows-Portable-3.1.0.zip`**，解压至剩余空间充足的非系统盘可写目录（如 `D:\SeqFree-3.1.0`）。
+1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-Windows-Portable-3.1.1.zip`**，解压至剩余空间充足的非系统盘可写目录（如 `D:\SeqFree-3.1.1`）。
 2. 若托盘中有旧版本在运行请先退出，双击 **`SeqFree.exe`**（或英文界面 **`Start_in_English.cmd`**）即可打开工作台。
 3. 离线 VCF/BAM/SAM 分析与内置示例无需 WSL2 即可立即运行；如需本机处理 FASTQ 原始数据，按工作台引导一键完成 WSL2 环境部署即可。
 
 ### 方式二 · macOS 版（Apple Silicon M1–M4 & Intel）
 
-1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-macOS-3.1.0.zip`** 并解压至可写目录。
+1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-macOS-3.1.1.zip`** 并解压至可写目录。
 2. 双击 **`启动_SeqFree.command`**（英文界面可双击 **`Start_SeqFree_EN.command`**）。首次运行将自动检测 Python 3.10–3.13 并在 `~/.seqfree/venv-3.1` 构建跨版本共享虚拟环境（仅首次约 1–3 分钟，后续重启或升级版本均秒开）。
 3. 离线 VCF 分析、材料对比、转基因 BAM/SAM 检测与纯 NumPy 双基因组比对开箱即用；如需本机处理 FASTQ 与 `minimap2` 双基因组比对，运行目录内的 **`安装上游生信工具_macOS.command`** 即可。首次遇到 macOS 安全拦截请参阅目录内 `【首次打不开点这里】macOS放行说明.txt`。
 

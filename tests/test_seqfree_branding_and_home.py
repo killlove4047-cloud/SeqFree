@@ -15,13 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class SeqFreeBrandingAndHomeTests(unittest.TestCase):
     def test_version_and_fastapi_title(self) -> None:
-        self.assertEqual(app.__version__, "3.1.0")
+        self.assertEqual(app.__version__, "3.1.1")
         self.assertEqual(main_mod.app.title, "SeqFree")
 
     def test_homepage_four_cards_and_edit_module_stripped(self) -> None:
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn("SeqFree", html)
-        self.assertIn("?v=3.1.0.1", html)
+        self.assertIn("?v=3.1.1.1", html)
         for intent in ("mutmap", "transgene", "compare", "two_genomes"):
             self.assertIn(f'data-express-intent="{intent}"', html)
         for token in (
@@ -64,7 +64,7 @@ class SeqFreeBrandingAndHomeTests(unittest.TestCase):
         self.assertIn("vector", win_dialog._FILTERS)
 
         h = main_mod.api_health()
-        self.assertEqual(h["studio_version"], "3.1.0")
+        self.assertEqual(h["studio_version"], "3.1.1")
         self.assertNotIn("edit_check_stages", h)
         self.assertIn("transgene_stages", h)
 
@@ -97,7 +97,7 @@ class SeqFreeBrandingAndHomeTests(unittest.TestCase):
             self.assertIn("SeqFree", start_en)
         else:
             start_zh = (ROOT / "启动_SeqFree.command").read_text(encoding="utf-8")
-            self.assertIn("SeqFree v3.1.0", start_zh)
+            self.assertIn("SeqFree v3.1.1", start_zh)
             start_en = (ROOT / "Start_SeqFree_EN.command").read_text(encoding="utf-8")
             self.assertIn("SeqFree", start_en)
 

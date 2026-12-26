@@ -180,7 +180,7 @@ class TransgeneModuleV3Tests(unittest.TestCase):
 
     def test_fastapi_transgene_routes_and_pairing(self) -> None:
         health = main_mod.api_health()
-        self.assertEqual(health["studio_version"], "3.1.0")
+        self.assertEqual(health["studio_version"], "3.1.1")
         self.assertIn("transgene_stages", health)
 
         elems = main_mod.api_transgene_elements()
