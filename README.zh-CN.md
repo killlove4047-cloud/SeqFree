@@ -57,7 +57,7 @@
 
 1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-macOS-3.1.1.zip`** 并解压至可写目录。
 2. 双击 **`启动_SeqFree.command`**（英文界面可双击 **`Start_SeqFree_EN.command`**）。首次运行将自动检测 Python 3.10–3.13 并在 `~/.seqfree/venv-3.1` 构建跨版本共享虚拟环境（仅首次约 1–3 分钟，后续重启或升级版本均秒开）。
-3. 离线 VCF 分析、材料对比、转基因 BAM/SAM 检测与纯 NumPy 双基因组比对开箱即用；如需本机处理 FASTQ 与 `minimap2` 双基因组比对，运行目录内的 **`安装上游生信工具_macOS.command`** 即可。首次遇到 macOS 安全拦截请参阅目录内 `【首次打不开点这里】macOS放行说明.txt`。
+3. 离线 VCF 分析、材料对比、转基因 BAM/SAM 检测与纯 NumPy 双基因组比对开箱即用；如需本机处理 FASTQ 与 `minimap2` 双基因组比对，运行目录内的 **`安装上游生信工具_macOS.command`** 即可。首次遇到 macOS 安全拦截请参阅压缩包内 `【首次打不开点这里】macOS放行说明.txt`（或仓库内 [MACOS_GATEKEEPER.txt](docs/zh-CN/MACOS_GATEKEEPER.txt)）。
 
 ### 方式三 · 从源码运行与测试
 

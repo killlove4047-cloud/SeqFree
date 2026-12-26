@@ -22,11 +22,15 @@ class TestPortable(unittest.TestCase):
 
     def test_portable_assets_present(self):
         core_assets = [
-            "SeqFree.exe", "Launch_SeqFree_Debug.bat", "app/static/guide.js", "app/static/guide.css",
+            "app/static/guide.js", "app/static/guide.css",
             "app/upstream_fast.sh", "app/data/cloned_genes_kb.json.gz",
             "scripts/wsl_setup/setup_bioenv.sh", "scripts/wsl_setup/post_reboot_setup_wsl.ps1",
         ]
         # Lite edition intentionally omits the bundled runtime/ folder; Portable edition includes it.
+        if (ROOT / "SeqFree.exe").is_file():
+            core_assets.extend(("SeqFree.exe", "Launch_SeqFree_Debug.bat"))
+        elif (ROOT / "packaging" / "windows" / "SeqFree.exe").is_file():
+            core_assets.extend(("packaging/windows/SeqFree.exe", "packaging/windows/Launch_SeqFree_Debug.bat"))
         if (ROOT / "runtime").is_dir():
             core_assets.extend(("runtime/python.exe", "runtime/python312.dll"))
         for rel in core_assets:

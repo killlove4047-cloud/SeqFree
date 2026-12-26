@@ -44,7 +44,8 @@ class VersionDisplayConsistencyTests(unittest.TestCase):
         self.assertNotIn("SeqFree-macOS-3.0.0.zip", readme)
         self.assertNotIn(r"F:\SeqFree-3.0.0", readme)
 
-        zh_guide = (ROOT / "使用说明.txt").read_text(encoding="utf-8")
+        zh_path = ROOT / "使用说明.txt" if (ROOT / "使用说明.txt").is_file() else ROOT / "docs" / "zh-CN" / "USER_GUIDE_WINDOWS.txt"
+        zh_guide = zh_path.read_text(encoding="utf-8")
         self.assertNotIn("3.0.0 核心升级", zh_guide)
 
 
