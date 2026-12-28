@@ -81,7 +81,7 @@ python -m app.main                         # Starts local workbench at http://12
 
 ---
 
-## Cross-Platform Validation Benchmarks (23 Completed Runs, 0 OOM)
+## Cross-Platform Validation Benchmarks (24 Completed Runs, 0 OOM)
 
 All benchmarks were executed locally on two consumer machines — a **Windows 10 x64 desktop** (Intel Core i5-12400, 12 threads, 31.8 GB RAM, 24 GB WSL2) and a **fanless Apple MacBook Air M4** (10 cores, 16.0 GB unified memory) — using four publicly archived, peer-reviewed datasets spanning an 18-fold genome-size range (`120 Mb–2.18 Gb`):
 
@@ -92,7 +92,7 @@ All benchmarks were executed locally on two consumer machines — a **Windows 10
 | **W1 · 2.18 Gb Maize MutMap** | *gt1*;*ra3-rzl4* WT-free (`PRJNA656888` / `SRR12442711`, 30.0 Gb, B73 v5; Klein *et al.*, 2022, *PNAS*) | 7.53 h<br>(225 chunks: 7.9 min, 0 OOM) | 6.41 h<br>(225 chunks: 6.2 min, 0 OOM) | **99.998% variant parity** (`913,373` vs `913,356`) · Identical Chr1 (`gt1`/A619) & Chr7:167.00–183.50 Mb (*RA3*, `Zm00001eb327910`, `G' = 27.18`, `FDR = 7.56 × 10⁻¹¹`) 3/3 peaks; Chr3/Chr9 B73-stock artifacts rejected as 2/3 noise |
 | **W2 · 3-Line Transgene Audit** | Rice TKC2 (`PRJNA1254482`, downsampled to 3.0 Gb/line ± 4.0 Gb own-WT `SRR34298246`, ZH11; Zhu *et al.*, 2025, *PBJ*) | 12.7 min (no-WT, 3L)<br>19.8 min (+WT, 3L) | 3.4–3.5 min (no-WT, 1L)<br>8.7 min (+WT, 1L) | **100% sensitivity & specificity (±WT)** · Cat1 RUBY+ (`SRR34298259`, FAIL: 16/46 incl. HvLTP2, 2 HIGH loci), visually silent green escape Cat2 (`SRR34298247`, FAIL: 15/46 incl. 100% RUBY & 99.6% zCas9, endogenous OsNFYB1 auto-masked, 3 HIGH loci), Cat3 TF (`SRR34298261`, PASS: 0/46, 0.0%, 0 loci); 21-mer self-masking shields 6 rice-homologous intervals |
 | **W3 · Own-WT CRISPR Diff** | Rice *SE5* 3-line ±own-WT ablation (`PRJNA1254482`, ZH11; Zhu *et al.*, 2025, *PBJ*) | 5.8–6.2 min (no-WT)<br>11.9–14.0 min (+WT) | 8.8 min (Cat1 +WT) | **100% byte-identical parity (Cat1)** · Own-WT pairing slashes ZH11 sub-line background by **91.9% in Cat1** (`8,934 → 726`), **91.4% in Cat2** (`8,905 → 770`), and **91.0% in Cat3** (`8,108 → 731`); rescues heterozygous *SE5* SalI frameshift in Cat1 (`Chr6:24,520,686 GA>GAA`, `GT = 0/1`, `AF = 0.43`, `DP = 7×`) and reveals DP = 3–4× raw VCF edits in Cat2/Cat3 |
-| **W4 · Two-Genome Diff** | NIP_MSU7 (ref) → ZH11 (query), ~375 Mb (Kawahara *et al.*, 2013; Qin *et al.*, 2021) | 9.3 min (`minimap2`) | 4.5 min (`minimap2`)<br>1.4 min (`pure-NumPy`) | **100% byte-identical `minimap2` v2.31** (`342,202` small variants, `1,124` SVs, `28,849` mutated genes); zero-dependency `pure-NumPy` (3.2–6.6× faster, `335,248` variants) achieves `99.0%P / 95.5%R` mutated-gene, `97.7%P / 88.2%R` coding-gene, and `73.6%P / 67.3%R` exact-SNP concordance |
+| **W4 · Two-Genome Diff** | NIP_MSU7 (ref) → ZH11 (query), ~375 Mb (Kawahara *et al.*, 2013; Qin *et al.*, 2021) | 9.3 min (`minimap2`)<br>2.4 min (`pure-NumPy`, no WSL2) | 4.5 min (`minimap2`)<br>1.4 min (`pure-NumPy`) | **100% Win/Mac parity on both engines** · `minimap2` v2.31 (`342,202` small variants, `1,124` SVs, `28,849` mutated genes); zero-dependency `pure-NumPy` (3.2–3.8× faster, `335,248` variants, `2,415` SVs) achieves `99.0%P / 95.5%R` mutated-gene, `97.7%P / 88.2%R` coding-gene, and `73.6%P / 67.3%R` exact-SNP concordance |
 
 ---
 
