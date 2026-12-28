@@ -21,27 +21,27 @@ See [CHANGELOG_3.1.1.md](CHANGELOG_3.1.1.md) for detailed release notes and [Rel
 ## Four Core Workflows
 
 1. **Gene Cloning (MutMap / MutMap+ / WT-Free BSA)**
-   - Runs **MutMap v3.0.0** exact analytical PMF `SNP-index`, **Magwene $G'$-statistic** (left-tail MAD log-normal null + Benjamini–Hochberg FDR), and **Hill $\mathrm{ED}^4$** (`median + 3×MAD`) on identical filtered variants for three-algorithm consensus cross-validation.
-   - Integrates pure-Python GFF3 functional annotation (zero Java/SnpEff dependency), 5-species offline cloned-gene phenotype linking, 16-species protein domain annotation, and one-click *in-silico* molecular marker design (**Sanger**, **natural CAPS**, **1-bp mismatch dCAPS**, and **FAM/HEX KASP**).
+   - Runs **MutMap v3.0.0** exact analytical PMF `SNP-index`, **Magwene $G'$-statistic** (left-tail MAD log-normal null with $\hat{\sigma} = \max(1.4826 \times \mathrm{MAD}_{\text{left}}, 0.12)$ and Benjamini–Hochberg FDR; theoretical Bonferroni display-line fallback only when zero genome-wide windows pass BH-FDR $\le 0.05$), and **Hill $\mathrm{ED}^4$** ($\mathrm{median}(\mathrm{ED}^4) + 3 \times 1.4826 \times \mathrm{MAD}(\mathrm{ED}^4)$) on identical filtered variants for three-algorithm consensus cross-validation.
+   - Integrates pure-Python GFF3 functional annotation (zero Java/SnpEff dependency), 5-species offline curated functional/cloned gene phenotype linking, 16-species protein domain annotation, and one-click *in-silico* molecular marker design (**Sanger**, **natural CAPS** [32 enzymes], **1-bp mismatch dCAPS**, and **FAM/HEX KASP** via SantaLucia nearest-neighbor thermodynamics).
 2. **Transgene & T-DNA Screening**
    - Screens paired-end FASTQ or BAM/SAM files against the host genome plus a built-in **46-element NCBI-verified plant transgene & plasmid backbone panel** (or custom FASTA/GenBank `.gb/.gbk` vectors).
-   - Performs automatic **21-mer host endogenous homology masking**, optional **wild-type (WT) negative-control subtraction**, and discordant/split-read plant genome insertion-site mapping with GFF3 gene annotation.
+   - Performs automatic **21-mer host endogenous homology self-masking**, optional **own-WT negative-control subtraction**, and discordant/split-read plant genome insertion-site mapping with GFF3 gene annotation.
 3. **Cultivar / Material Comparison & CRISPR Target Verification**
-   - Unified differential variant and gene comparison (Line vs. WT or single line vs. reference) with SQLite-backed full-table pagination and streamed CSV exports.
-   - Supports CRISPR target/PAM verification with independent rescue of heterozygous, `0/0→1/2` compound-heterozygous, and low-frequency chimeric edits.
+   - Unified differential variant and gene comparison (Line vs. own-WT or single line vs. reference) with SQLite-backed full-table pagination and streamed CSV exports without Top-*N* truncation.
+   - Supports CRISPR target/PAM verification with zygosity-agnostic rescue of heterozygous, `0/0→1/2` compound-heterozygous, and low-depth/mosaic edits.
 4. **Two-Genome Assembly Comparison**
-   - Performs whole-genome synteny alignment, SNP/InDel/SV calling, and gene/phenotype impact profiling via WSL2/local `minimap2` or the built-in pure-NumPy native synteny engine.
+   - Performs whole-genome synteny alignment, SNP/InDel/SV calling, and gene/phenotype impact profiling via WSL2/local `minimap2` (`asm5`/`asm10`/`asm20`) or the built-in zero-dependency pure-NumPy native synteny engine.
 
 ---
 
 ## Key Features
 
 - **Zero-Code Bilingual Desktop UI (EN/ZH):** Native OS file pickers read large FASTQ/BAM/VCF files in place without copying onto the system drive; switch between English and Simplified Chinese anytime without resetting form inputs or analysis results.
-- **Desktop-Scale Upstream Pipeline (`FASTQ → VCF`):** Runs locally via WSL2 (Windows, bundled ~21 MB offline bioinformatics toolkit + `wsl_update_x64.msi`) or native macOS (`fastp`, `minibwa`, `bwa-mem2`, `bwa`, `minimap2`, `samtools`, `bcftools`). Features adaptive thread/sort-memory budgeting, dynamic 2–10 Mb BED-chunk parallel calling, reusable WT BAM auto-discovery, automatic WSL2 page-cache reclamation, and hot-restart / checkpoint resumption.
+- **Desktop-Scale Upstream Pipeline (`FASTQ → VCF`):** Runs locally via WSL2 (Windows, bundled ~21 MB offline bioinformatics toolkit + `wsl_update_x64.msi`) or native macOS (`fastp`, `minibwa`, `bwa-mem2`, `bwa`, `minimap2`, `samtools`, `bcftools`). Features adaptive thread/sort-memory budgeting, 16 GB low-RAM protection, USB I/O protection, dynamic 2–10 Mb BED-chunk parallel calling, reusable WT BAM auto-discovery, automatic WSL2 page-cache reclamation, and hot-restart / checkpoint resumption.
 - **Built-in Multi-Crop Offline Knowledgebases:**
-  - **41,791 cloned/functional genes** across 5 species: Rice (FunRiceGenes + Oryzabase + 33,663 RAP–MSU pairs + **309,072 cultivar ortholog mappings** across 10 rice assemblies), *Arabidopsis* (NCBI/TAIR), Maize (MaizeGDB B73 v5), Tomato (SGN), and Soybean (SoyBase), plus custom CSV/TSV import for any species.
-  - **762,257 genes** with **Pfam / InterPro / UniProt** protein domain annotations spanning **16 plant species** (Ensembl Plants BioMart).
-  - **23 official paired reference genome + GFF3 entries** covering 16 plant species in the built-in Genome Hub with one-click resumable downloads.
+  - **41,791 curated cloned and functionally annotated genes** across 5 species: Rice (4,554 FunRiceGenes cloned genes + Oryzabase + 33,663 RAP–MSU pairs + **309,072 cultivar-to-NIP_MSU7 ortholog bridges** across 10 rice assemblies), *Arabidopsis* (TAIR/Araport11), Maize (MaizeGDB B73 v5), Tomato (SGN), and Soybean (SoyBase), plus custom CSV/TSV import for any species.
+  - **762,257 genes** with **Pfam / InterPro / UniProt** protein domain annotations spanning **16 plant species** (Ensembl Plants BioMart; bundled in Full/macOS packages and available as an optional add-on for Lite editions).
+  - **23 official paired reference genome + GFF3 entries** covering 16 plant species in the built-in Crop Genome Hub with one-click resumable downloads.
 - **Publication-Ready Outputs & Reproducibility:** Generates a single-layer `00_核心结果直达/` deliverable view, standalone zero-CDN offline HTML reports, interactive chromosome zoom viewers, and one-click **SCI Submission Bundles (`.zip`)** containing 300 DPI PNG, TrueType-embedded PDF/SVG vector plots, formula-injection-safe CSV tables, and a pre-filled `Methods_and_Legends_Template.md`.
 - **Portable Project Recovery:** Copied or migrated result folders placed into `runs/` are automatically scanned and re-indexed upon startup, directory switch, or refresh.
 
@@ -51,14 +51,15 @@ See [CHANGELOG_3.1.1.md](CHANGELOG_3.1.1.md) for detailed release notes and [Rel
 
 ### Option A · Windows Portable (Windows 10/11 x64, Bundled Python 3.12)
 
-1. Download **`SeqFree-Windows-Portable-3.1.1.zip`** from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable non-system directory with sufficient free disk space (e.g., `D:\SeqFree-3.1.1`).
+1. Download **`SeqFree-Windows-Portable-3.1.1-Lite.zip`** (`53.3 MB`, recommended) or **`SeqFree-Windows-Portable-3.1.1.zip`** (`120.6 MB`, Full edition with 16-species protein-domain KB) from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable non-system directory with sufficient free disk space (e.g., `D:\SeqFree-3.1.1`).
 2. Close any older running instance from the system tray and double-click **`Start_in_English.cmd`** (English UI) or **`SeqFree.exe`** (default).
-3. Offline VCF/BAM/SAM analysis and all built-in demos work immediately without WSL2. For local FASTQ alignment, follow the one-click WSL2 environment setup inside the workbench.
+3. Offline VCF/BAM/SAM analysis and all built-in 5-minute demos work immediately without WSL2. For local FASTQ alignment, follow the one-click WSL2 environment setup inside the workbench.
+4. *(Optional for Lite)* Extract **`SeqFree-ProteinDomains-Addon-3.1.1.zip`** (`26.3 MB`) into `app/data/` to add offline 16-species protein-domain annotation.
 
 ### Option B · macOS (Apple Silicon M1–M4 & Intel)
 
-1. Download **`SeqFree-macOS-3.1.1.zip`** from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable folder.
-2. Double-click **`Start_SeqFree_EN.command`** (English UI) or **`启动_SeqFree.command`**. On first launch, the launcher verifies Python 3.10–3.13, creates a reusable shared virtual environment at `~/.seqfree/venv-3.1` (~1–3 min once; subsequent launches and version upgrades open in seconds), and launches the local web UI.
+1. Download **`SeqFree-macOS-3.1.1.zip`** (`36.2 MB`, recommended Full edition) or **`SeqFree-macOS-3.1.1-Lite.zip`** (`9.7 MB`) from the [latest release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) and extract it to a writable folder.
+2. Double-click **`Start_SeqFree_EN.command`** (English UI) or **`启动_SeqFree.command`**. On first launch, the launcher verifies Python 3.10–3.13, creates a reusable shared virtual environment at `~/.seqfree/venv-3.1` (~1–3 min once; subsequent launches and version upgrades open in seconds), and starts the local web UI.
 3. Offline VCF analysis, cultivar comparison, transgene BAM/SAM screening, and pure-NumPy two-genome diff work out of the box. For local FASTQ alignment and `minimap2` assembly comparison, run **`安装上游生信工具_macOS.command`** (or install `fastp`, `minibwa`/`bwa`, `minimap2`, `samtools`, `bcftools` via Homebrew/Conda).
 
 ### Option C · Run from Source & Test Suite
@@ -80,29 +81,18 @@ python -m app.main                         # Starts local workbench at http://12
 
 ---
 
-## Validation Benchmarks
+## Cross-Platform Validation Benchmarks (23 Completed Runs, 0 OOM)
 
-### 1. Rice *Hd16* / *EL1* Gene Cloning (45.0 GB Paired-End Clean Data)
+All benchmarks were executed locally on two consumer machines — a **Windows 10 x64 desktop** (Intel Core i5-12400, 12 threads, 31.8 GB RAM, 24 GB WSL2) and a **fanless Apple MacBook Air M4** (10 cores, 16.0 GB unified memory) — using four publicly archived, peer-reviewed datasets spanning an 18-fold genome-size range (`120 Mb–2.18 Gb`):
 
-Measured on a standard Windows desktop (12 logical CPU cores, 31.8 GB RAM, 15.9 GB WSL2 quota) using **45.0 GB** paired-end rice Clean Data (`10079` WT [26.0 GB, 85.98M reads] + `SC247` EMS F2 bulk [19.0 GB, 64.63M reads]) aligned to Nipponbare MSU7 (373 Mb):
-
-| Stage | Observed Output / Accuracy | Runtime (Multi-Core + `/tmp` Cache) |
-| :--- | :--- | :---: |
-| Shared Reference Index (`NIP_MSU7.fa`) | Persistent reuse (`36.5 s` initial build, `3.97 GB` peak RSS) | **0.0 s** (reused) |
-| WT Alignment + Sort + Dedup (`10079`, 26.0 GB) | 85.98M → 82.46M properly paired reads (`2.29 GB` peak RSS) | **34.25 min** |
-| F2 Bulk Alignment + Sort + Dedup (`SC247`, 19.0 GB) | 64.63M → 61.81M properly paired reads (`2.40 GB` peak RSS) | **25.63 min** |
-| Parallel 12-Chr `bcftools` Calling | 24,580 biallelic variants (`1.30 MB` VCF.GZ, median MQ = 49.04) | **6.12 min** |
-| MutMap + GFF3 + 3-Alg + Phenotype + HTML | 2,044 kept variants → **1 unique 3/3 consensus peak (`Chr3: 27.50–36.30 Mb`)** | **14 s** |
-| Causal Gene & Marker Design | **Rank #1 S-tier *Hd16* / *EL1* (`LOC_Os03g57940`, `p.Ala331Val`, SI = 1.00)** + Sanger, *NheI* CAPS & KASP | **< 1 s** |
-| **Total End-to-End (`FASTQ → Primers`)** | **Zero OOM & zero system-drive overflow** | **66.2 min** (~32.0 min w/ WT-BAM reuse) |
-
-### 2. Cross-Species Validation: *Arabidopsis* *son1* / *BIG* (`SRP119118`, 12.05 GB Raw Reads)
-
-Processed end-to-end on Windows/WSL2 against TAIR10 (119.7 Mb): SeqFree pinpointed the published causal *son1*/*BIG* splice-acceptor mutation (`AT3G02260`, `Chr3:433,767 C>T`, `SNP-index = 1.00`, Hearn *et al.*, 2018) within the dominant `Chr3: 0.00–4.70 Mb` consensus peak, with ready-to-order Sanger, dCAPS (*TaqI*), and KASP assays.
-
-### 3. Transgene Screening & CRISPR Validation: Rice TKC2 *SE5* (`PRJNA1254482`)
-
-Validated on published rice TKC2 whole-genome sequencing lines (Zhu *et al.*, 2025, *Plant Biotechnology Journal*): automatically separated transgene-present (`RUBY+` / escaped green) from transgene-free lines with 21-mer endogenous masking, mapped host T-DNA insertion breakpoints, and recovered heterozygous/chimeric frameshift edits at the *SE5* (`LOC_Os06g40080`) CRISPR target locus.
+| Workflow | Published Dataset & Genome | Windows i5-12400 | MacBook Air M4 (16 GB) | Key Verified Biological Output & Cross-OS Parity |
+| :--- | :--- | :---: | :---: | :--- |
+| **W1 · Rice MutMap** | *OsLHY*/*lem1* (`PRJCA084682`, ~18 Gb clean, NIP_MSU7; Sun *et al.*, 2021, *PBJ*) | 21.3 min (SSD)<br>36.9 min (USB) | 15.5 min | **100% identical outputs** · 583 variants → top Chr8:0.00–8.60 Mb peak (`SI = 1.00`, `G' = 69.46`, `ED⁴ = 4.00`; 12 `ED⁴`-only peaks suppressed); **Rank #1 S-tier *OsLHY*/*OsCCA1*** (`LOC_Os08g06110`, `Chr8:3,366,674 G>A`, `p.Arg15Lys`, `DP = 16×`) |
+| **W1 · *Arabidopsis* MutMap** | *dii365.3*/*CYP83A1* (`PRJNA646686`, 11.6 Gb clean, TAIR10; Casanova-Sáez *et al.*, 2025, *Physiol. Plant.*) | 15.9 min | 12.8 min | **100% identical outputs** · 1,084 variants → **unique whole-genome 3/3 consensus peak** on Chr4:0.50–14.95 Mb (`G' = 76.51`, `FDR = 2.02 × 10⁻⁴`, `ED⁴ = 3.50`; rejects Chr5 2/3 & Chr1/Chr3 noise); pinpoints both published *CYP83A1* EMS missense hits (`p.Thr178Met`, `p.Arg401Cys`) |
+| **W1 · 2.18 Gb Maize MutMap** | *gt1*;*ra3-rzl4* WT-free (`PRJNA656888` / `SRR12442711`, 30.0 Gb, B73 v5; Klein *et al.*, 2022, *PNAS*) | 7.53 h<br>(225 chunks: 7.9 min, 0 OOM) | 6.41 h<br>(225 chunks: 6.2 min, 0 OOM) | **99.998% variant parity** (`913,373` vs `913,356`) · Identical Chr1 (`gt1`/A619) & Chr7:167.00–183.50 Mb (*RA3*, `Zm00001eb327910`, `G' = 27.18`, `FDR = 7.56 × 10⁻¹¹`) 3/3 peaks; Chr3/Chr9 B73-stock artifacts rejected as 2/3 noise |
+| **W2 · 3-Line Transgene Audit** | Rice TKC2 (`PRJNA1254482`, downsampled to 3.0 Gb/line ± 4.0 Gb own-WT `SRR34298246`, ZH11; Zhu *et al.*, 2025, *PBJ*) | 12.7 min (no-WT, 3L)<br>19.8 min (+WT, 3L) | 3.4–3.5 min (no-WT, 1L)<br>8.7 min (+WT, 1L) | **100% sensitivity & specificity (±WT)** · Cat1 RUBY+ (`SRR34298259`, FAIL: 16/46 incl. HvLTP2, 2 HIGH loci), visually silent green escape Cat2 (`SRR34298247`, FAIL: 15/46 incl. 100% RUBY & 99.6% zCas9, endogenous OsNFYB1 auto-masked, 3 HIGH loci), Cat3 TF (`SRR34298261`, PASS: 0/46, 0.0%, 0 loci); 21-mer self-masking shields 6 rice-homologous intervals |
+| **W3 · Own-WT CRISPR Diff** | Rice *SE5* 3-line ±own-WT ablation (`PRJNA1254482`, ZH11; Zhu *et al.*, 2025, *PBJ*) | 5.8–6.2 min (no-WT)<br>11.9–14.0 min (+WT) | 8.8 min (Cat1 +WT) | **100% byte-identical parity (Cat1)** · Own-WT pairing slashes ZH11 sub-line background by **91.9% in Cat1** (`8,934 → 726`), **91.4% in Cat2** (`8,905 → 770`), and **91.0% in Cat3** (`8,108 → 731`); rescues heterozygous *SE5* SalI frameshift in Cat1 (`Chr6:24,520,686 GA>GAA`, `GT = 0/1`, `AF = 0.43`, `DP = 7×`) and reveals DP = 3–4× raw VCF edits in Cat2/Cat3 |
+| **W4 · Two-Genome Diff** | NIP_MSU7 (ref) → ZH11 (query), ~375 Mb (Kawahara *et al.*, 2013; Qin *et al.*, 2021) | 9.3 min (`minimap2`) | 4.5 min (`minimap2`)<br>1.4 min (`pure-NumPy`) | **100% byte-identical `minimap2` v2.31** (`342,202` small variants, `1,124` SVs, `28,849` mutated genes); zero-dependency `pure-NumPy` (3.2–6.6× faster, `335,248` variants) achieves `99.0%P / 95.5%R` mutated-gene, `97.7%P / 88.2%R` coding-gene, and `73.6%P / 67.3%R` exact-SNP concordance |
 
 ---
 
