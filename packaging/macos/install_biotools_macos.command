@@ -25,7 +25,7 @@ for d in "/opt/homebrew/bin" "/usr/local/bin" "$HOME/miniforge3/bin" "$HOME/mini
 done
 
 echo "============================================================"
-echo "  SeqFree v3.1.0 macOS 上游生信工具安装向导"
+echo "  SeqFree v3.1.1 macOS 上游生信工具安装向导"
 echo "  (fastp / minimap2 / samtools / bcftools / bwa / tabix)"
 echo "============================================================"
 echo ""
