@@ -41,7 +41,7 @@ class TestI18nToggleAndFallbackFixes(unittest.TestCase):
     def test_index_html_cache_busters_bumped(self) -> None:
         html = INDEX_HTML.read_text(encoding="utf-8")
         for asset in ("catalog.js", "i18n.js", "guide.js", "monitor.js", "app.js"):
-            self.assertRegex(html, rf"/static/{re.escape(asset)}\?v=\d+\.\d+\.\d+\.\d+")
+            self.assertRegex(html, rf"/static/{re.escape(asset)}\?v=\d+\.\d+\.\d+(?:\.\d+)?")
 
     def test_main_py_avoids_24h_static_cache(self) -> None:
         py = MAIN_PY.read_text(encoding="utf-8")

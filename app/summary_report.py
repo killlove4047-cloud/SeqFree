@@ -1593,9 +1593,17 @@ def build_cloning_summary_report_html(
             ed_rows_html = []
             for tg in ev_obj.get("targets") or []:
                 st = str(tg.get("status") or "")
-                badge_bg = "#CCFBF1;color:#0F766E" if st == "EDITED_HOM" else ("#FEF3C7;color:#B45309" if st == "EDITED_HET" else ("#FEE2E2;color:#B91C1C" if st in ("TARGET_NOT_FOUND", "NO_REF_FASTA") else "#F1F5F9;color:#475569"))
+                badge_bg = (
+                    "#CCFBF1;color:#0F766E" if st == "EDITED_HOM"
+                    else "#FEF3C7;color:#B45309" if st == "EDITED_HET"
+                    else "#E0E7FF;color:#3730A3" if st == "FLANKING_SNP_ONLY"
+                    else "#FFEDD5;color:#9A3412" if st in ("NO_COVERAGE", "LOW_COVERAGE")
+                    else "#FEE2E2;color:#B91C1C" if st in ("TARGET_NOT_FOUND", "NO_REF_FASTA")
+                    else "#F1F5F9;color:#475569"
+                )
                 pos_txt = f"{tg.get('chrom')}:{tg.get('start')}-{tg.get('end')} ({tg.get('strand')})" if tg.get("chrom") and tg.get("chrom") != "-" else (tg.get("locus_input") or "-")
                 pam_tag = f" <code>{_esc(tg.get('pam'))}</code>" if tg.get("pam") else ""
+                note_sub = f"<div style='font-size:11px;color:#64748B;margin-top:2px;'>{_esc(tg.get('phasing_note'))}</div>" if tg.get("phasing_note") else ""
                 ed_rows_html.append(
                     f"<tr>"
                     f"<td><strong>{_esc(tg.get('name'))}</strong></td>"
@@ -1603,7 +1611,7 @@ def build_cloning_summary_report_html(
                     f"<td><span class='badge' style='background:{badge_bg};'>{_esc(tg.get('status_label') or st)}</span></td>"
                     f"<td><code>{_esc(pos_txt)}</code></td>"
                     f"<td>{int(tg.get('n_variants') or 0)}</td>"
-                    f"<td>{_esc(tg.get('variants_summary') or '-')}</td>"
+                    f"<td>{_esc(tg.get('variants_summary') or '-')}{note_sub}</td>"
                     f"</tr>"
                 )
             editing_section_html = (

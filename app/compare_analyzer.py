@@ -22,6 +22,7 @@ import math
 import os
 import re
 import sqlite3
+import sys
 import threading
 from typing import Any, Callable, Optional
 from urllib.parse import unquote
@@ -893,11 +894,109 @@ def _locate_editing_targets(
     return cleaned_inputs, hits_by_idx, has_ref
 
 
+def _query_target_bam_depths(
+    bam_path: Optional[str],
+    cleaned_inputs: list[dict[str, Any]],
+    hits_by_idx: dict[int, list[dict[str, Any]]],
+    *,
+    wsl_distro: Optional[str] = None,
+    conda_env: str = "mutmap",
+) -> dict[int, float]:
+    """若提供材料 BAM，用 samtools depth -a 精确查询每个靶点区间的平均覆盖深度（区分 UNEDITED 与 NO_COVERAGE）。"""
+    if not bam_path or not os.path.isfile(bam_path):
+        return {}
+    abs_bam = os.path.abspath(bam_path)
+    has_idx = any(
+        os.path.isfile(cand)
+        for cand in (abs_bam + ".bai", abs_bam + ".csi", os.path.splitext(abs_bam)[0] + ".bai")
+    )
+    if not has_idx:
+        return {}
+
+    import shutil
+    import subprocess
+    import shlex
+
+    regions: list[tuple[int, str, int, int]] = []
+    for item in cleaned_inputs:
+        tidx = item["idx"]
+        hits = hits_by_idx.get(tidx) or []
+        if not hits:
+            continue
+        h = hits[0]
+        s1 = max(1, int(h["start"]))
+        e1 = max(s1, int(h["end"]))
+        regions.append((tidx, str(h["chrom"]), s1, e1))
+    if not regions:
+        return {}
+
+    depths: dict[int, float] = {}
+    for tidx, ch, s1, e1 in regions:
+        reg_str = f"{ch}:{s1}-{e1}"
+        out_lines: list[str] = []
+        try:
+            if sys.platform != "win32":
+                from app.upstream_pipeline import _build_posix_tool_search_path
+
+                sam_bin = shutil.which("samtools", path=_build_posix_tool_search_path(conda_env))
+                if not sam_bin:
+                    return {}
+                proc = subprocess.run(
+                    [sam_bin, "depth", "-a", "-r", reg_str, abs_bam],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                )
+                if proc.returncode == 0:
+                    out_lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
+            else:
+                from app.upstream_pipeline import detect_upstream_env, win_to_wsl_path
+                from app.wsl_transport import bash_command, bash_input
+
+                distro = (wsl_distro or "").strip() or str(detect_upstream_env(conda_env=conda_env).get("default_distro") or "").strip()
+                wsl_bam = win_to_wsl_path(abs_bam)
+                cmd = (
+                    "set -uo pipefail\n"
+                    "export LC_ALL=C\n"
+                    'export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"\n'
+                    f'for b in "$HOME/.seqfree/biotools/bin" "$HOME/.phenobsa/biotools/bin" "$HOME/miniforge3/envs/{conda_env}/bin" "$HOME/miniconda3/envs/{conda_env}/bin" "$HOME/mambaforge/envs/{conda_env}/bin" "$HOME/anaconda3/envs/{conda_env}/bin" "/root/miniforge3/envs/{conda_env}/bin" "/opt/conda/envs/{conda_env}/bin" "$HOME/miniforge3/bin" "$HOME/miniconda3/bin"; do\n'
+                    '  if [ -d "$b" ]; then export PATH="$b:$PATH"; fi\n'
+                    "done\n"
+                    f"samtools depth -a -r {shlex.quote(reg_str)} {shlex.quote(wsl_bam)}\n"
+                )
+                proc = subprocess.run(
+                    bash_command(distro),
+                    input=bash_input(cmd),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=60,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if proc.returncode == 0:
+                    out_lines = proc.stdout.decode("utf-8", errors="replace").splitlines()
+        except Exception:
+            continue
+        dp_vals = []
+        for ln in out_lines:
+            parts = ln.split("\t")
+            if len(parts) >= 3:
+                try:
+                    dp_vals.append(int(parts[2]))
+                except ValueError:
+                    pass
+        span_len = max(1, e1 - s1 + 1)
+        depths[tidx] = round(sum(dp_vals) / float(span_len), 2) if dp_vals else 0.0
+    return depths
+
+
 def verify_gene_editing_targets(
     editing_targets: list[dict[str, Any]],
     clean_variants: list[dict[str, Any]],
     ref_path: Optional[str] = None,
     prelocated: Optional[tuple[list[dict[str, Any]], dict[int, list[dict[str, Any]]], bool]] = None,
+    target_depths: Optional[dict[int, float]] = None,
+    min_depth: int = 5,
 ) -> dict[str, Any]:
     """针对 CRISPR/Cas9/Cas12a 等多基因编辑位点（sgRNA + PAM 或坐标），批量核对差异变异并判定编辑成功状态。"""
     # 按染色体建立变异索引
@@ -925,6 +1024,9 @@ def verify_gene_editing_targets(
             "n_edited_hom": 0,
             "n_edited_het": 0,
             "n_unedited": 0,
+            "n_flanking_only": 0,
+            "n_no_coverage": 0,
+            "n_low_coverage": 0,
             "n_not_found": 0,
             "n_rescued_variants": 0,
             "targets": [],
@@ -932,8 +1034,11 @@ def verify_gene_editing_targets(
 
     status_labels = {
         "EDITED_HOM": "纯合/双等位编辑成功",
-        "EDITED_HET": "杂合/嵌合编辑成功",
+        "EDITED_HET": "杂合/候选编辑信号",
         "UNEDITED": "未检出编辑变异",
+        "FLANKING_SNP_ONLY": "仅旁侧窗口SNP（非核心切点编辑）",
+        "NO_COVERAGE": "靶区零覆盖（无法判读）",
+        "LOW_COVERAGE": "靶区覆盖深度不足（无法排除编辑）",
         "TARGET_NOT_FOUND": "参考基因组未找到靶点",
         "NO_REF_FASTA": "缺少参考基因组 FASTA（无法定位靶点）",
     }
@@ -942,6 +1047,9 @@ def verify_gene_editing_targets(
     n_hom = 0
     n_het = 0
     n_uned = 0
+    n_flank = 0
+    n_nocov = 0
+    n_lowcov = 0
     n_nf = 0
 
     for item in cleaned_inputs:
@@ -967,27 +1075,44 @@ def verify_gene_editing_targets(
                 "cut_pos": 0,
                 "n_genome_hits": 0,
                 "n_variants": 0,
+                "n_flanking_variants": 0,
                 "has_lof_or_frameshift": False,
+                "coverage_verified": False,
+                "target_mean_depth": None,
+                "unphased_multi_hit": False,
+                "phasing_note": "",
                 "variants_summary": "-",
                 "variants": [],
             })
             continue
 
-        matched_vars: list[dict[str, Any]] = []
+        core_vars: list[dict[str, Any]] = []
+        flanking_snps: list[dict[str, Any]] = []
         seen_var_keys: set[tuple[str, int, str, str]] = set()
         primary_hit = hits[0]
         for h in hits:
             h_ch = _resolve_chrom_alias(h["chrom"], avail_chroms)
-            ws = max(1, int(h["start"]) - win_bp)
-            we = int(h["end"]) + win_bp
+            core_s = int(h["start"])
+            core_e = int(h["end"])
+            cut_p = int(h.get("cut_pos") or ((core_s + core_e) // 2))
+            ws = max(1, core_s - win_bp)
+            we = core_e + win_bp
             for v in vars_by_chrom.get(h_ch, []):
                 v_start = int(v.get("pos") or 0)
-                v_end = v_start + max(1, len(str(v.get("ref") or ""))) - 1
+                v_ref = str(v.get("ref") or "")
+                v_alt = str(v.get("alt") or "")
+                v_end = v_start + max(1, len(v_ref)) - 1
                 if not (v_end < ws or v_start > we):
-                    vkey = (h_ch, v_start, str(v.get("ref") or ""), str(v.get("alt") or ""))
+                    vkey = (h_ch, v_start, v_ref, v_alt)
                     if vkey not in seen_var_keys:
                         seen_var_keys.add(vkey)
-                        matched_vars.append(v)
+                        is_indel = (len(v_ref) != len(v_alt)) or (str(v.get("var_type") or "").upper() == "INDEL")
+                        in_core = not (v_end < core_s or v_start > core_e)
+                        near_cut = abs(v_start - cut_p) <= 5 or abs(v_end - cut_p) <= 5
+                        if is_indel or in_core or near_cut:
+                            core_vars.append(v)
+                        else:
+                            flanking_snps.append(v)
                         primary_hit = h
 
         def _var_af(v: dict[str, Any]) -> float:
@@ -1000,30 +1125,61 @@ def verify_gene_editing_targets(
         def _var_zyg(v: dict[str, Any]) -> str:
             return str(v.get("mat_zyg") or v.get("zygosity") or "")
 
-        matched_vars.sort(key=lambda v: (IMPACT_ORDER.get(str(v.get("impact") or ""), 4), -_var_af(v)))
-        if not matched_vars:
-            st = "UNEDITED"
-            n_uned += 1
+        core_vars.sort(key=lambda v: (IMPACT_ORDER.get(str(v.get("impact") or ""), 4), -_var_af(v)))
+        flanking_snps.sort(key=lambda v: (IMPACT_ORDER.get(str(v.get("impact") or ""), 4), -_var_af(v)))
+        matched_vars = core_vars if core_vars else flanking_snps
+
+        tdp = None
+        if isinstance(target_depths, dict):
+            if tidx in target_depths:
+                tdp = target_depths[tidx]
+            elif item["name"] in target_depths:
+                tdp = target_depths[item["name"]]
+        cov_verified = tdp is not None
+        unphased_multi_hit = False
+        phasing_note = ""
+
+        if not core_vars:
+            if flanking_snps:
+                st = "FLANKING_SNP_ONLY"
+                n_flank += 1
+            elif tdp is not None and tdp <= 0.0:
+                st = "NO_COVERAGE"
+                n_nocov += 1
+            elif tdp is not None and min_depth > 0 and tdp < float(min_depth):
+                st = "LOW_COVERAGE"
+                n_lowcov += 1
+            else:
+                st = "UNEDITED"
+                n_uned += 1
+                if not cov_verified:
+                    phasing_note = "VCF-only review without BAM; unedited cannot be distinguished from zero coverage."
         else:
-            max_af = max(_var_af(v) for v in matched_vars)
-            sum_af = sum(_var_af(v) for v in matched_vars)
-            has_hom = any(_var_zyg(v) == "hom" for v in matched_vars)
+            max_af = max(_var_af(v) for v in core_vars)
+            has_hom = any(_var_zyg(v) == "hom" for v in core_vars)
             has_biallelic = any(
                 v.get("diff_type") == "biallelic_het" or _is_biallelic_gt(v.get("mat_gt"))
-                for v in matched_vars
+                for v in core_vars
             )
-            if has_hom or has_biallelic or max_af >= 0.85 or sum_af >= 0.85:
+            distinct_positions = {int(v.get("pos") or 0) for v in core_vars}
+            if has_hom or has_biallelic or max_af >= 0.85:
                 st = "EDITED_HOM"
                 n_hom += 1
             else:
                 st = "EDITED_HET"
                 n_het += 1
+                if len(distinct_positions) >= 2 and sum(_var_af(v) for v in core_vars) >= 0.85:
+                    unphased_multi_hit = True
+                    phasing_note = (
+                        "Multiple unphased heterozygous variants in window; cis/trans phasing "
+                        "or mosaicism cannot be resolved from short-read VCF alone."
+                    )
 
         has_lof = any(
             str(v.get("impact") or "") == "HIGH"
             or "frameshift" in str(v.get("effect") or "").lower()
             or "stop_gained" in str(v.get("effect") or "").lower()
-            for v in matched_vars
+            for v in core_vars
         )
 
         def _fmt_var(v: dict[str, Any]) -> str:
@@ -1060,8 +1216,13 @@ def verify_gene_editing_targets(
             "strand": primary_hit["strand"],
             "cut_pos": primary_hit["cut_pos"],
             "n_genome_hits": len(hits),
-            "n_variants": len(matched_vars),
+            "n_variants": len(core_vars),
+            "n_flanking_variants": len(flanking_snps),
             "has_lof_or_frameshift": has_lof,
+            "coverage_verified": cov_verified,
+            "target_mean_depth": tdp,
+            "unphased_multi_hit": unphased_multi_hit,
+            "phasing_note": phasing_note,
             "variants_summary": var_sum,
             "variants": matched_vars[:10],
         })
@@ -1073,6 +1234,9 @@ def verify_gene_editing_targets(
         "n_edited_hom": n_hom,
         "n_edited_het": n_het,
         "n_unedited": n_uned,
+        "n_flanking_only": n_flank,
+        "n_no_coverage": n_nocov,
+        "n_low_coverage": n_lowcov,
         "n_not_found": n_nf,
         "n_rescued_variants": 0,
         "targets": target_results,
@@ -1406,15 +1570,19 @@ def run_compare_pipeline(
                     funnel[fail_reason] += 1
 
                 # 靶点窗口独立抗噪救回通道：仅送入靶点验证，不污染全基因组差异表与图表
+                # v3.2.0 严格化：要求至少 2 条 ALT 支持读段（禁止单读段例外）且拒绝 QUAL/DP/AD 全缺失记录放行
                 if in_target_win and diff_type in ("hom_novel", "het_novel", "biallelic_het", "het_to_hom", "alt_switch"):
-                    r_qual_ok = (qual is None) or (qual >= rescue_min_qual)
-                    r_dp_ok = (mat_call["dp"] is None) or (mat_call["dp"] >= rescue_min_depth)
-                    r_af_ok = (mat_af is None) or (mat_af >= rescue_min_alt_af)
-                    r_ad_ok = True
+                    r_qual_ok = (rescue_min_qual <= 0) or (qual is not None and qual >= rescue_min_qual)
+                    r_dp_ok = (rescue_min_depth <= 0) or (mat_call["dp"] is not None and mat_call["dp"] >= rescue_min_depth)
                     mat_ad = mat_call.get("ad")
                     if mat_ad and 0 <= alt_idx < len(mat_ad):
                         alt_ad = mat_ad[alt_idx]
-                        r_ad_ok = (alt_ad >= 2) or (alt_ad >= 1 and (mat_af or 0.0) >= 0.25)
+                        r_ad_ok = alt_ad >= 2
+                        r_af_ok = (mat_af is not None) and (mat_af >= rescue_min_alt_af)
+                    else:
+                        # 无 AD 字段时仍要求明确存在 DP 与 QUAL（禁止缺失字段穿透救回通道）
+                        r_ad_ok = (mat_call["dp"] is not None) and (qual is not None) and (mat_call["dp"] >= max(2, rescue_min_depth))
+                        r_af_ok = (mat_af is None) or (mat_af >= rescue_min_alt_af)
                     r_wt_ok = True
                     if input_mode == "joint_vcf" and diff_type in ("hom_novel", "het_novel", "biallelic_het"):
                         r_wt_ok = (wt_af is None) or (wt_af <= rescue_wt_max_af)
@@ -1896,18 +2064,31 @@ def run_compare_pipeline(
                 "target_rescue": True,
             })
         editing_candidates = clean_variants + rescued_clean_variants
+        mat_bam_path = str(cfg.get("material_bam_path") or cfg.get("sample2_bam") or cfg.get("bam_path") or "").strip() or None
+        target_depths_map = cfg.get("target_depths")
+        if not isinstance(target_depths_map, dict) and mat_bam_path and prelocated_targets is not None:
+            target_depths_map = _query_target_bam_depths(
+                mat_bam_path,
+                prelocated_targets[0],
+                prelocated_targets[1],
+                wsl_distro=cfg.get("wsl_distro"),
+                conda_env=str(cfg.get("conda_env") or "mutmap"),
+            )
         editing_verification = verify_gene_editing_targets(
             raw_editing_targets,
             editing_candidates,
             ref_path=ref_path,
             prelocated=prelocated_targets,
+            target_depths=target_depths_map if isinstance(target_depths_map, dict) else None,
+            min_depth=min_depth,
         )
         if editing_verification.get("enabled"):
             editing_verification["n_rescued_variants"] = len(rescued_clean_variants)
             ed_headers = [
                 "Target_Name", "sgRNA", "PAM", "PAM_Side", "Status", "Status_Label",
                 "Chrom", "Start", "End", "Strand", "Cut_Pos", "Genome_Hits",
-                "Matched_Variants", "LOF_or_Frameshift", "Variants_Detail",
+                "Matched_Variants", "Flanking_SNPs", "Coverage_Verified", "Target_Mean_Depth",
+                "LOF_or_Frameshift", "Variants_Detail", "Phasing_or_Coverage_Note",
             ]
             ed_rows = [
                 {
@@ -1924,8 +2105,12 @@ def run_compare_pipeline(
                     "Cut_Pos": t["cut_pos"],
                     "Genome_Hits": t["n_genome_hits"],
                     "Matched_Variants": t["n_variants"],
+                    "Flanking_SNPs": t.get("n_flanking_variants", 0),
+                    "Coverage_Verified": "YES" if t.get("coverage_verified") else "NO",
+                    "Target_Mean_Depth": t["target_mean_depth"] if t.get("target_mean_depth") is not None else "-",
                     "LOF_or_Frameshift": "YES" if t.get("has_lof_or_frameshift") else "NO",
                     "Variants_Detail": t["variants_summary"],
+                    "Phasing_or_Coverage_Note": t.get("phasing_note") or "-",
                 }
                 for t in editing_verification.get("targets") or []
             ]

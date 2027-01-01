@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SeqFree · Code-Free Desktop Workbench for Routine Plant Resequencing</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3.1.1.1" />
-  <link rel="stylesheet" href="/static/guide.css?v=3.1.1.1" />
+  <link rel="stylesheet" href="/static/styles.css?v=3.2.0" />
+  <link rel="stylesheet" href="/static/guide.css?v=3.2.0" />
   <script>
     (function () {
       try {
@@ -81,7 +81,7 @@
           </div>
           <div class="brand-text">
             <span class="brand-title">SeqFree</span>
-            <span id="env-badge" class="brand-sub" data-i18n-skip="1">v3.1.1</span>
+            <span id="env-badge" class="brand-sub" data-i18n-skip="1">v3.2.0</span>
           </div>
         </a>
 
@@ -903,7 +903,7 @@
                   </div>
                   <div class="stat-row">
                     <span>软件版本</span>
-                    <strong id="home-stat-version" class="tabular">v3.1.1</strong>
+                    <strong id="home-stat-version" class="tabular">v3.2.0</strong>
                   </div>
                 </div>
                 <div class="inset-divider"></div>
@@ -2275,9 +2275,9 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                   </div>
 
                   <div class="up-download-row">
-                    <a id="link-up-run-sh" href="#" class="btn btn-secondary btn-sm" download="run_upstream_bsa.sh">⬇ 下载 run_upstream_bsa.sh</a>
-                    <a id="link-up-setup-sh" href="#" class="btn btn-secondary btn-sm" download="setup_bioenv.sh">⬇ 下载 setup_bioenv.sh</a>
-                    <a id="link-up-env-yml" href="#" class="btn btn-secondary btn-sm" download="environment_upstream.yml">⬇ 下载 environment_upstream.yml</a>
+                    <a id="link-up-run-sh" class="btn btn-secondary btn-sm" download="run_upstream_bsa.sh">⬇ 下载 run_upstream_bsa.sh</a>
+                    <a id="link-up-setup-sh" class="btn btn-secondary btn-sm" download="setup_bioenv.sh">⬇ 下载 setup_bioenv.sh</a>
+                    <a id="link-up-env-yml" class="btn btn-secondary btn-sm" download="environment_upstream.yml">⬇ 下载 environment_upstream.yml</a>
                     <span class="up-run-cmd-pill" id="up-run-cmd-pill">运行命令：<code>bash run_upstream_bsa.sh</code></span>
                   </div>
 
@@ -2647,7 +2647,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                       <strong>👁 预览 / 打印离线报告</strong>
                       <small>新标签打开同源排版报告，可直接打印或存 PDF</small>
                     </a>
-                    <a id="btn-download-report" href="#" download class="res-exp-item hidden">
+                    <a id="btn-download-report" download class="res-exp-item hidden">
                       <strong>📄 导出离线报告 (.html)</strong>
                       <small>打包保存单文件离线报告，离线双击可看</small>
                     </a>
@@ -2659,7 +2659,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                       <strong>📦 导出 SCI 投稿图包 (.zip)</strong>
                       <small>300 DPI PNG + PDF/SVG 矢量图 + 附表 + Methods 模板</small>
                     </button>
-                    <a id="btn-download-upstream-vcf" href="#" download class="res-exp-item hidden">
+                    <a id="btn-download-upstream-vcf" download class="res-exp-item hidden">
                       <strong>🧬 下载上游变异文件 (.vcf.gz)</strong>
                       <small>保留完整 GT:AD 原始变异结果</small>
                     </a>
@@ -2754,9 +2754,9 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                   <p id="tg-verdict-sub" class="muted" style="margin:3px 0 0;font-size:12.5px;"></p>
                 </div>
                 <div class="brief-verdict-actions">
-                  <a id="btn-tg-dl-summary" href="#" download class="btn btn-primary btn-pill btn-sm hidden">⬇ 导出检测总表 (CSV)</a>
-                  <a id="btn-tg-dl-insertions" href="#" download class="btn btn-tinted btn-sm hidden">📍 插入位点表 (CSV)</a>
-                  <a id="btn-tg-dl-elements" href="#" download class="btn btn-secondary btn-sm hidden">元件注释表 (CSV)</a>
+                  <a id="btn-tg-dl-summary" download class="btn btn-primary btn-pill btn-sm hidden">⬇ 导出检测总表 (CSV)</a>
+                  <a id="btn-tg-dl-insertions" download class="btn btn-tinted btn-sm hidden">📍 插入位点表 (CSV)</a>
+                  <a id="btn-tg-dl-elements" download class="btn btn-secondary btn-sm hidden">元件注释表 (CSV)</a>
                 </div>
               </div>
 
@@ -2842,15 +2842,15 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <details class="res-export-dropdown brief-plot-export-dropdown hidden" id="brief-plot-export-dropdown">
                       <summary class="btn btn-tinted btn-sm">⬇ 导出出版图 (300 DPI / 矢量) ▾</summary>
                       <div class="res-exp-menu">
-                        <a id="btn-exp-plot-man-png" href="#" download class="res-exp-item"><strong>全基因组峰值图 · PNG (300 DPI)</strong><small>位图，适合插入文档与 PPT</small></a>
-                        <a id="btn-exp-plot-man-pdf" href="#" download class="res-exp-item"><strong>全基因组峰值图 · PDF 矢量图</strong><small>投稿排版推荐</small></a>
-                        <a id="btn-exp-plot-man-svg" href="#" download class="res-exp-item"><strong>全基因组峰值图 · SVG 矢量图</strong><small>AI / CorelDRAW 可编辑</small></a>
-                        <a id="btn-exp-plot-chr-png" href="#" download class="res-exp-item"><strong>分染色体峰值图 · PNG (300 DPI)</strong><small>每条染色体一个子图</small></a>
-                        <a id="btn-exp-plot-chr-pdf" href="#" download class="res-exp-item"><strong>分染色体峰值图 · PDF 矢量图</strong><small>投稿排版推荐</small></a>
-                        <a id="btn-exp-plot-chr-svg" href="#" download class="res-exp-item"><strong>分染色体峰值图 · SVG 矢量图</strong><small>AI / CorelDRAW 可编辑</small></a>
+                        <a id="btn-exp-plot-man-png" download class="res-exp-item"><strong>全基因组峰值图 · PNG (300 DPI)</strong><small>位图，适合插入文档与 PPT</small></a>
+                        <a id="btn-exp-plot-man-pdf" download class="res-exp-item"><strong>全基因组峰值图 · PDF 矢量图</strong><small>投稿排版推荐</small></a>
+                        <a id="btn-exp-plot-man-svg" download class="res-exp-item"><strong>全基因组峰值图 · SVG 矢量图</strong><small>AI / CorelDRAW 可编辑</small></a>
+                        <a id="btn-exp-plot-chr-png" download class="res-exp-item"><strong>分染色体峰值图 · PNG (300 DPI)</strong><small>每条染色体一个子图</small></a>
+                        <a id="btn-exp-plot-chr-pdf" download class="res-exp-item"><strong>分染色体峰值图 · PDF 矢量图</strong><small>投稿排版推荐</small></a>
+                        <a id="btn-exp-plot-chr-svg" download class="res-exp-item"><strong>分染色体峰值图 · SVG 矢量图</strong><small>AI / CorelDRAW 可编辑</small></a>
                       </div>
                     </details>
-                    <a id="btn-brief-download-plot" href="#" download class="btn btn-ghost btn-sm hidden">⬇ 保存高清图</a>
+                    <a id="btn-brief-download-plot" download class="btn btn-ghost btn-sm hidden">⬇ 保存高清图</a>
                   </div>
                 </div>
                 <div id="brief-interactive-wrap" class="brief-interactive-wrap hidden">
@@ -3017,9 +3017,9 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <span class="muted" style="font-size:12px;">默认按影响等级从高到低排序（无义/移码/剪接破坏 HIGH 基因置顶），点击「查看位点」可精确定位该基因内全部突变</span>
                   </div>
                   <div class="cs-export-group">
-                    <a id="btn-cmpg-export-all" href="#" download class="btn btn-primary btn-pill btn-sm">⬇ 导出全部突变基因 (Excel CSV)</a>
+                    <a id="btn-cmpg-export-all" download class="btn btn-primary btn-pill btn-sm">⬇ 导出全部突变基因 (Excel CSV)</a>
                     <button id="btn-cmpg-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选 (CSV)</button>
-                    <a id="btn-cmpg-download-vcf" href="#" download class="btn btn-tinted btn-sm hidden">⬇ 注释后差异 VCF</a>
+                    <a id="btn-cmpg-download-vcf" download class="btn btn-tinted btn-sm hidden">⬇ 注释后差异 VCF</a>
                   </div>
                 </div>
 
@@ -3081,7 +3081,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     </span>
                   </div>
                   <div class="cs-export-group">
-                    <a id="btn-cmpv-export-all" href="#" download class="btn btn-tinted btn-sm">⬇ 导出全部差异位点 (Excel CSV)</a>
+                    <a id="btn-cmpv-export-all" download class="btn btn-tinted btn-sm">⬇ 导出全部差异位点 (Excel CSV)</a>
                     <button id="btn-cmpv-export-filtered" type="button" class="btn btn-secondary btn-sm">⬇ 导出当前筛选 (CSV)</button>
                   </div>
                 </div>
@@ -3168,7 +3168,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     <h3>按染色体差异突变与受累基因统计表</h3>
                     <span class="muted" style="font-size:12px;">点击任意染色体行，可直接跳转查看该染色体上存在突变的全部基因</span>
                   </div>
-                  <a id="btn-cmp-chrom-csv" href="#" download class="btn btn-tinted btn-sm">⬇ 导出染色体汇总 (Excel CSV)</a>
+                  <a id="btn-cmp-chrom-csv" download class="btn btn-tinted btn-sm">⬇ 导出染色体汇总 (Excel CSV)</a>
                 </div>
                 <div class="table-scroll">
                   <table id="cmp-chrom-table" class="data-table interactive-rows">
@@ -3231,9 +3231,9 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                       <span class="muted" style="font-size:12px;">点击任意染色体行，可自动联动筛选下方该染色体的全部位点明细（CSV 均带 UTF-8 BOM，Excel 双击打开无乱码）</span>
                     </div>
                     <div class="cs-export-group">
-                      <a id="btn-cs-export-summary-csv" href="#" download class="btn btn-tinted btn-sm">⬇ 导出汇总表 (Excel CSV)</a>
-                      <a id="btn-cs-export-summary-tsv" href="#" download class="btn btn-secondary btn-sm">⬇ 导出汇总表 (TSV)</a>
-                      <a id="btn-cs-export-all-sites" href="#" download class="btn btn-primary btn-pill btn-sm">⬇ 导出全部位点 (CSV)</a>
+                      <a id="btn-cs-export-summary-csv" download class="btn btn-tinted btn-sm">⬇ 导出汇总表 (Excel CSV)</a>
+                      <a id="btn-cs-export-summary-tsv" download class="btn btn-secondary btn-sm">⬇ 导出汇总表 (TSV)</a>
+                      <a id="btn-cs-export-all-sites" download class="btn btn-primary btn-pill btn-sm">⬇ 导出全部位点 (CSV)</a>
                     </div>
                   </div>
                   <div class="table-scroll">
@@ -3404,7 +3404,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                       <div id="mm-chr-pills" class="mm-chr-pills"></div>
-                      <a id="btn-mm-download-plot" href="#" download class="btn btn-secondary btn-sm hidden">下载出版级三轨图</a>
+                      <a id="btn-mm-download-plot" download class="btn btn-secondary btn-sm hidden">下载出版级三轨图</a>
                     </div>
                   </div>
                   <div class="mm-canvas-wrap">
@@ -3506,8 +3506,8 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
                 <div class="cs-export-group">
                   <button id="btn-pheno-refresh" type="button" class="btn btn-secondary btn-sm">↻ 重新匹配最新库</button>
                   <button id="btn-pheno-open-kb" type="button" class="btn btn-tinted btn-sm">⚙ 管理克隆基因库 / 导入自定义表</button>
-                  <a id="btn-ph-export-genes" href="#" download class="btn btn-secondary btn-sm">⬇ 基因表型总览 (CSV)</a>
-                  <a id="btn-ph-export-all" href="#" download class="btn btn-primary btn-pill btn-sm">⬇ 相关性全表 (CSV)</a>
+                  <a id="btn-ph-export-genes" download class="btn btn-secondary btn-sm">⬇ 基因表型总览 (CSV)</a>
+                  <a id="btn-ph-export-all" download class="btn btn-primary btn-pill btn-sm">⬇ 相关性全表 (CSV)</a>
                 </div>
               </div>
 
@@ -4156,7 +4156,7 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
       <div class="lightbox-bar">
         <span id="lightbox-title"></span>
         <div class="lightbox-actions">
-          <a id="lightbox-download" href="#" download class="btn btn-primary btn-pill btn-sm">下载原图</a>
+          <a id="lightbox-download" download class="btn btn-primary btn-pill btn-sm">下载原图</a>
           <button type="button" class="dialog-language btn btn-tinted btn-sm" data-i18n-skip="1">EN</button>
           <button id="lightbox-close" class="btn btn-glass btn-sm">关闭</button>
         </div>
@@ -4203,11 +4203,11 @@ bash run_upstream_bsa.sh      # 支持断点续跑，完成后将 vcf/mutmap_inp
       </div>
     </form>
   </dialog>
-  <script src="/static/catalog.js?v=3.1.1.1"></script>
-  <script src="/static/i18n.js?v=3.1.1.1"></script>
+  <script src="/static/catalog.js?v=3.2.0"></script>
+  <script src="/static/i18n.js?v=3.2.0"></script>
   <dialog id="first-guide" aria-labelledby="guide-heading" aria-describedby="guide-desc" data-i18n-skip="1"></dialog>
-  <script src="/static/guide.js?v=3.1.1.1"></script>
-  <script src="/static/monitor.js?v=3.1.1.1"></script>
-  <script type="module" src="/static/app.js?v=3.1.1.1"></script>
+  <script src="/static/guide.js?v=3.2.0"></script>
+  <script src="/static/monitor.js?v=3.2.0"></script>
+  <script type="module" src="/static/app.js?v=3.2.0"></script>
 </body>
 </html>

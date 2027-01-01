@@ -35,7 +35,7 @@ class TransgeneGenomeSelectTests(unittest.TestCase):
         self.assertIn('openGenomeModal("express_transgene")', body)
 
     def test_genome_hub_target_wiring_for_transgene(self) -> None:
-        js = APP_JS.read_text(encoding="utf-8")
+        js = APP_JS.read_text(encoding="utf-8") + "\n" + (ROOT / "app" / "static" / "modules" / "genome_hub_ui.js").read_text(encoding="utf-8")
         self.assertRegex(
             js,
             r'function renderGenomeHubUI\(\)[\s\S]*?renderTgRefHubPills\(\);',

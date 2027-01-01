@@ -87,7 +87,7 @@ class TestV310WslPagefileAutosetup(unittest.TestCase):
 
     def test_home_ui_and_i18n_wired(self):
         html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
-        js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
+        js = (ROOT / "app/static/app.js").read_text(encoding="utf-8") + "\n" + (ROOT / "app/static/modules/hardware_env.js").read_text(encoding="utf-8")
         i18n = (ROOT / "app/static/i18n.js").read_text(encoding="utf-8")
         for tok in ("home-pagefile-banner", "btn-home-enable-pagefile", "btn-home-reboot-windows"):
             self.assertIn(tok, html)
@@ -130,7 +130,7 @@ class TestV310WslPagefileAutosetup(unittest.TestCase):
 
     def test_env_health_modal_and_route_wired(self):
         html = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
-        js = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
+        js = (ROOT / "app/static/app.js").read_text(encoding="utf-8") + "\n" + (ROOT / "app/static/modules/hardware_env.js").read_text(encoding="utf-8")
         i18n = (ROOT / "app/static/i18n.js").read_text(encoding="utf-8")
         mp = (ROOT / "app/main.py").read_text(encoding="utf-8") + "\n" + (ROOT / "app/routers/system.py").read_text(encoding="utf-8")
         self.assertIn('"/api/system/memory-health-check"', mp)

@@ -8,7 +8,7 @@ set "PYTHONHOME="
 set "PYTHONPATH=%~dp0"
 set "PYTHONDONTWRITEBYTECODE=1"
 if not exist "runtime\python.exe" (
-    echo 请先完整解压 SeqFree 3.1.1 完整便携包目录。
+    echo 请先完整解压 SeqFree 3.2.0 完整便携包目录。
     pause
     exit /b 1
 )

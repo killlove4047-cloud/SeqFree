@@ -41,6 +41,22 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
   const spLabel = (sp, zh) => i18n.speciesLabel(sp, zh);
   const trLabel = (id, zh) => i18n.traitLabel(id, zh);
 
+  // 安全数值解析（显式保留合法 0 值，杜绝 val || default 吞掉 0）
+  function parseIntSafe(raw, fallback) {
+    if (raw === null || raw === undefined) return fallback;
+    const s = String(raw).trim();
+    if (!s) return fallback;
+    const n = parseInt(s, 10);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  function parseFloatSafe(raw, fallback) {
+    if (raw === null || raw === undefined) return fallback;
+    const s = String(raw).trim();
+    if (!s) return fallback;
+    const n = parseFloat(s);
+    return Number.isFinite(n) ? n : fallback;
+  }
+
   const state = createInitialState();
   const { apiFetch, apiFetchRaw } = createApiClient({ t, isEn });
 
@@ -2572,8 +2588,8 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       return;
     }
     if (!validBulkSizes("input", mode)) return;
-    const s1Idx = parseInt($("select-sample1").value || "0", 10);
-    const s2Idx = parseInt($("select-sample2").value || (isSingleBulk ? "0" : "1"), 10);
+    const s1Idx = parseIntSafe($("select-sample1").value, 0);
+    const s2Idx = parseIntSafe($("select-sample2").value, isSingleBulk ? 0 : 1);
     if (!isSingleBulk && s1Idx === s2Idx) {
       toast(t("亲本/野生型池与突变体池不能选择同一个样本列", "WT and Mutant Bulk cannot select the same column"), "error");
       return;
@@ -2592,24 +2608,24 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       sample2_name: samples[s2Idx]?.name || null,
       ref_path: refPath || null,
       gff_path: gffPath || null,
-      n_bulk: parseInt($("input-n-bulk").value || "20", 10),
-      n_wt_bulk: mode === "mutmap_plus" ? parseInt($("input-n-wt-bulk").value || "20", 10) : null,
+      n_bulk: parseIntSafe($("input-n-bulk").value, 20),
+      n_wt_bulk: mode === "mutmap_plus" ? parseIntSafe($("input-n-wt-bulk").value, 20) : null,
       auto_params: $("chk-auto-params").checked,
       window: $("input-window").value.trim() || "auto",
       step: $("input-step").value.trim() || "auto",
       min_depth: $("input-min-depth").value.trim() || "auto",
       max_depth: $("input-max-depth").value.trim() || "auto",
       min_contig_len: $("input-min-contig-len").value.trim() || "auto",
-      min_snpindex: parseFloat($("input-min-snpindex").value || "0.3"),
-      strand_bias: parseInt($("input-strand-bias").value || "7", 10),
+      min_snpindex: parseFloatSafe($("input-min-snpindex").value, 0.3),
+      strand_bias: parseIntSafe($("input-strand-bias").value, 7),
       null_method: $("select-null-method").value,
-      n_rep: parseInt($("input-n-rep").value || "5000", 10),
-      seed: parseInt($("input-seed").value || "42", 10),
+      n_rep: parseIntSafe($("input-n-rep").value, 5000),
+      seed: parseIntSafe($("input-seed").value, 42),
       include_indel: $("chk-include-indel").checked,
       chroms: $("input-chroms").value.trim() || null,
-      max_contigs: parseInt($("input-max-contigs").value || "50", 10),
+      max_contigs: parseIntSafe($("input-max-contigs").value, 50),
       out_format: $("select-format").value,
-      dpi: parseInt($("input-dpi").value || "300", 10),
+      dpi: parseIntSafe($("input-dpi").value, 300),
       line_colors: $("input-line-colors").value.trim() || "#007AFF,#FF9500,#FF3B30",
       dot_color: $("input-dot-color").value.trim() || "#8E9AAF",
       igv: $("chk-igv").checked,
@@ -6591,15 +6607,15 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       keep_clean_fastq: $("up-run-fastp").checked && $("up-keep-clean").checked,
       parallel_samples: $("up-parallel").checked,
       aligner: $("up-aligner").value,
-      threads: parseInt($("up-threads").value, 10) >= 0 ? parseInt($("up-threads").value, 10) : 0,
+      threads: Math.max(0, parseIntSafe($("up-threads").value, 0)),
       sort_mem: $("up-sort-mem").value.trim() || "auto",
-      min_mq: parseInt($("up-min-mq").value, 10) || 40,
-      min_bq: parseInt($("up-min-bq").value, 10) || 18,
+      min_mq: Math.max(0, parseIntSafe($("up-min-mq").value, 40)),
+      min_bq: Math.max(0, parseIntSafe($("up-min-bq").value, 18)),
       adjust_mq: 50,
       skip_indels: $("up-skip-indels").checked,
       capture_mode: $("up-capture-mode")?.value === "exome" ? "exome" : "wgs",
       target_bed_path: ($("up-target-bed")?.value || "").trim() || null,
-      target_padding: Math.max(0, Math.min(2000, parseInt($("up-target-padding")?.value || "200", 10) || 200)),
+      target_padding: Math.max(0, Math.min(2000, parseIntSafe($("up-target-padding")?.value, 200))),
       skip_markdup: Boolean($("up-skip-markdup")?.checked),
       fastp_strict_order: Boolean($("up-fastp-strict")?.checked),
       target_env: getUpstreamTarget(),
@@ -6608,7 +6624,7 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       conda_env: $("up-conda-env").value.trim() || "mutmap",
       work_drive: ($("up-work-drive")?.value || state.selectedWorkDrive || "auto") === "auto" ? null : ($("up-work-drive")?.value || state.selectedWorkDrive),
       vcf_name: ($("up-vcf-name")?.value || "").trim() || null,
-      n_bulk: parseInt($("up-n-bulk").value, 10) || 20,
+      n_bulk: Math.max(1, parseIntSafe($("up-n-bulk").value, 20)),
       n_wt_bulk: mode === "mutmap_plus" ? Number($("up-n-wt-bulk").value) : null,
       include_indel: mode === "compare" ? !$("up-skip-indels").checked : Boolean($("up-include-indel")?.checked) && !$("up-skip-indels").checked,
       multi_method: true,
@@ -7112,8 +7128,8 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
     let s2Name = null;
     const mainSamples = state.cmpMainInspect?.samples || [];
     if (inputMode === "joint_vcf") {
-      s1Idx = parseInt($("cmp-select-wt").value || "0", 10);
-      s2Idx = parseInt($("cmp-select-mat").value || "1", 10);
+      s1Idx = parseIntSafe($("cmp-select-wt").value, 0);
+      s2Idx = parseIntSafe($("cmp-select-mat").value, 1);
       if (s1Idx === s2Idx) {
         toast("野生型对照与待测材料不能选择同一个样本列", "error");
         return;
@@ -7121,13 +7137,13 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       s1Name = mainSamples[s1Idx]?.name || null;
       s2Name = mainSamples[s2Idx]?.name || null;
     } else if (inputMode === "two_vcf") {
-      s1Idx = parseInt($("cmp-select-wt-file-sample")?.value || "0", 10);
-      s2Idx = parseInt($("cmp-select-mat")?.value || "0", 10);
+      s1Idx = parseIntSafe($("cmp-select-wt-file-sample")?.value, 0);
+      s2Idx = parseIntSafe($("cmp-select-mat")?.value, 0);
       s1Name = state.cmpWtInspect?.samples?.[s1Idx]?.name || null;
       s2Name = mainSamples[s2Idx]?.name || null;
     } else {
       s1Idx = 0;
-      s2Idx = parseInt($("cmp-select-mat")?.value || "0", 10);
+      s2Idx = parseIntSafe($("cmp-select-mat")?.value, 0);
       s1Name = "参考基因组 (REF)";
       s2Name = mainSamples[s2Idx]?.name || null;
     }
@@ -7144,9 +7160,9 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       sample2_name: s2Name,
       ref_path: refPath || null,
       gff_path: gffPath || null,
-      compare_min_depth: parseInt($("cmp-min-depth").value || "5", 10),
-      compare_min_qual: parseFloat($("cmp-min-qual").value || "20"),
-      compare_min_alt_af: parseFloat($("cmp-min-af").value || "0.2"),
+      compare_min_depth: Math.max(0, parseIntSafe($("cmp-min-depth").value, 5)),
+      compare_min_qual: Math.max(0, parseFloatSafe($("cmp-min-qual").value, 20)),
+      compare_min_alt_af: Math.max(0, Math.min(1, parseFloatSafe($("cmp-min-af").value, 0.2))),
       compare_zygosity: $("cmp-zygosity").value || "all",
       compare_diff_scope: $("cmp-diff-scope").value || "target_mutations",
       include_indel: $("cmp-include-indel").checked,
@@ -12104,13 +12120,13 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
           wt_fastq_r1: ($("stg-wt-r1")?.value || "").trim() || null,
           wt_fastq_r2: ($("stg-wt-r2")?.value || "").trim() || null,
           data_type: $("stg-data-type")?.value === "raw" ? "raw" : "clean",
-          threads: Math.max(0, Math.min(128, parseInt($("stg-threads")?.value || "0", 10) || 0)),
+          threads: Math.max(0, Math.min(128, parseIntSafe($("stg-threads")?.value, 0))),
           dedup_pcr: Boolean($("stg-dedup-pcr")?.checked),
           host_mask_pad_bp: Number.isFinite(rawStgPad) ? Math.max(0, Math.min(500, rawStgPad)) : 100,
           host_endogenous_exclude_ratio: Number.isFinite(rawStgRatio) ? Math.max(0.1, Math.min(1.0, rawStgRatio)) : 0.5,
           work_drive: stgDrive && stgDrive !== "auto" ? stgDrive : null,
           out_format: $("stg-format")?.value || "png",
-          dpi: Math.max(72, Math.min(600, parseInt($("stg-dpi")?.value || "300", 10) || 300)),
+          dpi: Math.max(72, Math.min(600, parseIntSafe($("stg-dpi")?.value, 300))),
           samples: validSamples.map((s, idx) => ({
             name: (s.name || "").trim() || `Line_${idx + 1}`,
             alignment_path: (s.alignment_path || "").trim() || null,
@@ -12151,9 +12167,16 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       return;
     }
     panel.classList.remove("hidden");
-    const badgeCls = (st) => (st === "EDITED_HOM" ? "hom" : st === "EDITED_HET" ? "het" : st === "UNEDITED" ? "uned" : "miss");
+    const badgeCls = (st) => (
+      st === "EDITED_HOM" ? "hom"
+        : st === "EDITED_HET" ? "het"
+          : st === "UNEDITED" ? "uned"
+            : st === "FLANKING_SNP_ONLY" || st === "LOW_COVERAGE" || st === "NO_COVERAGE" ? "miss"
+              : "miss"
+    );
     const rowsHtml = (ev.targets || []).map((tg) => {
       const posTxt = tg.chrom && tg.chrom !== "-" ? `${tg.chrom}:${tg.start}-${tg.end} (${tg.strand})` : (tg.locus_input || "-");
+      const noteHtml = tg.phasing_note ? `<div style="font-size:11px;color:#64748B;margin-top:2px;">${escapeHtml(tg.phasing_note)}</div>` : "";
       return `
         <tr>
           <td><strong>${escapeHtml(tg.name)}</strong></td>
@@ -12161,7 +12184,7 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
           <td><span class="cmp-edit-badge ${badgeCls(tg.status)}">${escapeHtml(tg.status_label || tg.status)}</span></td>
           <td><code>${escapeHtml(posTxt)}</code></td>
           <td class="tabular">${tg.n_variants ?? 0}${tg.has_lof_or_frameshift ? ` <span class="mini-tag" style="background:#FEE2E2;color:#B91C1C;">LOF/移码</span>` : ""}</td>
-          <td style="max-width:340px;white-space:normal;font-size:12px;">${escapeHtml(tg.variants_summary || "-")}</td>
+          <td style="max-width:340px;white-space:normal;font-size:12px;">${escapeHtml(tg.variants_summary || "-")}${noteHtml}</td>
         </tr>`;
     }).join("");
     panel.innerHTML = `
@@ -12174,8 +12197,11 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
             ))}</strong>
             <div class="cmp-editing-badges" style="margin-top:6px;">
               <span class="cmp-edit-badge hom">${escapeHtml(t(`纯合编辑 ${ev.n_edited_hom ?? 0}`, `Hom Edited ${ev.n_edited_hom ?? 0}`))}</span>
-              <span class="cmp-edit-badge het">${escapeHtml(t(`杂合/嵌合 ${ev.n_edited_het ?? 0}`, `Het/Chimeric ${ev.n_edited_het ?? 0}`))}</span>
+              <span class="cmp-edit-badge het">${escapeHtml(t(`杂合/嵌合 ${ev.n_edited_het ?? 0}`, `Het/Candidate ${ev.n_edited_het ?? 0}`))}</span>
               <span class="cmp-edit-badge uned">${escapeHtml(t(`未编辑 ${ev.n_unedited ?? 0}`, `Unedited ${ev.n_unedited ?? 0}`))}</span>
+              ${(ev.n_flanking_only ?? 0) > 0 ? `<span class="cmp-edit-badge miss">${escapeHtml(t(`仅旁侧SNP ${ev.n_flanking_only}`, `Flanking SNP Only ${ev.n_flanking_only}`))}</span>` : ""}
+              ${(ev.n_no_coverage ?? 0) > 0 ? `<span class="cmp-edit-badge miss">${escapeHtml(t(`零覆盖 ${ev.n_no_coverage}`, `No Coverage ${ev.n_no_coverage}`))}</span>` : ""}
+              ${(ev.n_low_coverage ?? 0) > 0 ? `<span class="cmp-edit-badge miss">${escapeHtml(t(`低覆盖 ${ev.n_low_coverage}`, `Low Coverage ${ev.n_low_coverage}`))}</span>` : ""}
               ${(ev.n_not_found ?? 0) > 0 ? `<span class="cmp-edit-badge miss">${escapeHtml(t(`未定位 ${ev.n_not_found}`, `Not Found ${ev.n_not_found}`))}</span>` : ""}
             </div>
           </div>
@@ -12483,7 +12509,7 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
       });
     }
     if ($("tg-host-exclude-ratio")) {
-      $("tg-host-exclude-ratio").addEventListener("change", (ev) => { state.transgene.hostExcludeRatio = parseFloat(ev.target.value || "0.5") || 0.5; });
+      $("tg-host-exclude-ratio").addEventListener("change", (ev) => { state.transgene.hostExcludeRatio = Math.max(0.1, Math.min(1.0, parseFloatSafe(ev.target.value, 0.5))); });
     }
     if ($("btn-tg-go-pro")) {
       $("btn-tg-go-pro").addEventListener("click", () => {
@@ -14375,7 +14401,7 @@ import { createHardwareEnvModule } from "./modules/hardware_env.js";
     $("legal-backdrop").addEventListener("click", closeLegalModal);
     $("btn-legal-copy-cite").addEventListener("click", async () => {
       const text =
-        "Routine plant resequencing analysis, bulked segregant mapping, and comparative variant profiling were performed using SeqFree v3.1.1 (evolved from PhenoBSA v1.x; GPL-3.0; https://github.com/killlove4047-cloud/SeqFree; project concept DOI: 10.5281/zenodo.25012994), which locally extends the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) concordance assessment (not independent evidence). Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2026), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
+        "Routine plant resequencing analysis, bulked segregant mapping, and comparative variant profiling were performed using SeqFree v3.2.0 (evolved from PhenoBSA v1.x; GPL-3.0; https://github.com/killlove4047-cloud/SeqFree; project concept DOI: 10.5281/zenodo.25012994), which locally extends the MutMap v3.0.0 core engine (Sugihara et al., 2022, PeerJ 10:e13170; Abe et al., 2012, Nat Biotechnol 30:174-178) with complementary G'-value (Magwene et al., 2011) and ED^4 (Hill et al., 2013) concordance assessment (not independent evidence). Optional upstream read preprocessing, alignment, and variant calling workflows employ fastp (Chen, 2023, iMeta 2:e107), minibwa (Li & Homer, 2026, Bioinformatics btag856), SAMtools, and BCFtools (Danecek et al., 2021, GigaScience 10:giab008). Reference genomes and cloned-gene functional annotations were linked to public resources including FunRiceGenes (Huang et al., 2022), Oryzabase (Kurata & Yamazaki, 2006), RAP-DB (Sakai et al., 2013), MSU RGAP (Kawahara et al., 2013), MBKbase (Peng et al., 2020), Ensembl Plants (Yates et al., 2022, Nucleic Acids Res 50:D996-D1003; Release 60), NCBI Plant Gene (TAIR/Araport11 nomenclature), MaizeGDB (Woodhouse et al., 2021), Sol Genomics Network (Fernandez-Pozo et al., 2015), and SoyBase (Brown et al., 2021).";
       try {
         await navigator.clipboard.writeText(text);
         toast(t("已复制英文 SCI 论文 Methods 标准引用段落！", "English Methods template copied. Check the tools and references against your analysis."), "ok");

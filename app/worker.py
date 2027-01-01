@@ -629,6 +629,21 @@ def main() -> int:
 
         emit_stage("prepare", "正在检查 VCF 样本列和参考信息...")
         cfg["vcf_path"] = produced_vcf
+        # v3.2.0: 若上游产出了待测材料 BAM，透传给 W3 靶点核查以区分 UNEDITED 与 NO_COVERAGE
+        if cfg.get("mode") == "compare" and not cfg.get("material_bam_path"):
+            for bam_dir_cand in (
+                os.path.join(chosen_work, "bam"),
+                os.path.join(default_work, "bam"),
+            ):
+                if os.path.isdir(bam_dir_cand):
+                    mat_bams = [
+                        os.path.join(bam_dir_cand, fn)
+                        for fn in sorted(os.listdir(bam_dir_cand))
+                        if fn.lower().endswith(".material.markdup.bam")
+                    ]
+                    if mat_bams:
+                        cfg["material_bam_path"] = mat_bams[0]
+                        break
         if cfg.get("single_bulk_vs_ref"):
             cfg["sample1_index"] = 0
             cfg["sample2_index"] = 0

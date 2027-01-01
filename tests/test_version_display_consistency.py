@@ -20,7 +20,7 @@ class VersionDisplayConsistencyTests(unittest.TestCase):
 
     def test_index_html_and_guide_js_remove_stale_v30_labels(self) -> None:
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<span id="env-badge" class="brand-sub" data-i18n-skip="1">v3.1.1</span>', html)
+        self.assertIn('<span id="env-badge" class="brand-sub" data-i18n-skip="1">v3.2.0</span>', html)
         self.assertNotIn('<span class="mip-new-badge" data-i18n-skip="1">v3.0</span>', html)
         self.assertNotIn("v3.0 自动调参", html)
         self.assertNotIn("启用 v3.0 智能自动调参", html)

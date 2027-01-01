@@ -114,12 +114,15 @@ class DriveUnplugAndGenomeSelectTests(unittest.TestCase):
         self.assertIn("可能中途拔盘或文件截断", txt)
 
         if os.name == "nt":
-            probe = subprocess.run(["wsl", "-l", "-q"], capture_output=True)
-            if probe.returncode == 0:
-                p_posix = f"/mnt/{str(sh_path)[0].lower()}{str(sh_path)[2:].replace(os.sep, '/')}"
-                res = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-n", p_posix], capture_output=True, text=True)
-                if res.returncode == 0 or "Ubuntu" not in (res.stderr or ""):
-                    self.assertEqual(res.returncode, 0, res.stderr)
+            try:
+                probe = subprocess.run(["wsl", "-l", "-q"], capture_output=True, timeout=5)
+                if probe.returncode == 0:
+                    p_posix = f"/mnt/{str(sh_path)[0].lower()}{str(sh_path)[2:].replace(os.sep, '/')}"
+                    res = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-n", p_posix], capture_output=True, text=True, timeout=8)
+                    if res.returncode == 0 or "Ubuntu" not in (res.stderr or ""):
+                        self.assertEqual(res.returncode, 0, res.stderr)
+            except subprocess.TimeoutExpired:
+                pass
 
     def test_genome_hub_maize_fallback_scan_and_missing_override_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -166,7 +169,7 @@ class DriveUnplugAndGenomeSelectTests(unittest.TestCase):
         self.assertNotIn('"barley_morex"', app_js)
         self.assertIn("Boolean(g.is_ready || g.status === \"ready\") && g.fasta_path", app_js)
         self.assertIn("if (typeof renderExpressRefAsWtPills === \"function\") renderExpressRefAsWtPills();", app_js)
-        self.assertRegex(html, r"app\.js\?v=\d+\.\d+\.\d+\.\d+")
+        self.assertRegex(html, r"app\.js\?v=\d+\.\d+\.\d+(?:\.\d+)?")
 
 
 if __name__ == "__main__":

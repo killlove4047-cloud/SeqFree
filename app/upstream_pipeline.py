@@ -1733,7 +1733,7 @@ def _any_basename(path: str) -> str:
     return p.rsplit("/", 1)[-1] if p else ""
 
 
-def _sanitize_file_token(raw: str, max_len: int = 40) -> str:
+def _sanitize_file_token(raw: str, max_len: int = 80) -> str:
     """将样本/基因组/自定义前缀清洗为跨 Windows/WSL 安全的文件名片段。"""
     s = (raw or "").strip()
     s = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fa5]+", "_", s)
@@ -1741,7 +1741,7 @@ def _sanitize_file_token(raw: str, max_len: int = 40) -> str:
     return s[:max_len].strip("._-")
 
 
-def _extract_clean_sample_token(path: str, max_len: int = 36) -> str:
+def _extract_clean_sample_token(path: str, max_len: int = 80) -> str:
     """从 FASTQ / BAM / FASTA 路径提取干净的材料名或参考名（自动剥离 _R1/_1/clean/fq.gz 等后缀）。"""
     bn = _any_basename(path)
     if not bn:
@@ -1781,7 +1781,7 @@ def _parse_semantic_bam_filename(filename: str) -> tuple[str, str, str]:
 
 def derive_bam_stem(sample_r1: str, ref_path: str, role_label: str) -> str:
     """为上游比对输出的 .markdup.bam 推导包含真实材料名与参考基因组的语义化前缀。"""
-    sample_tok = _extract_clean_sample_token(sample_r1, max_len=36)
+    sample_tok = _extract_clean_sample_token(sample_r1, max_len=64)
     ref_tok = _extract_clean_sample_token(ref_path, max_len=24)
     role = _sanitize_file_token(role_label, max_len=20) or "sample"
     if sample_tok and sample_tok.lower() != role.lower():
@@ -1791,7 +1791,7 @@ def derive_bam_stem(sample_r1: str, ref_path: str, role_label: str) -> str:
             stem = f"{sample_tok}.{role}"
     else:
         stem = role
-    return _sanitize_file_token(stem, max_len=80) or role
+    return _sanitize_file_token(stem, max_len=110) or role
 
 
 def derive_vcf_filename(cfg: dict[str, Any]) -> str:
@@ -1823,7 +1823,7 @@ def derive_vcf_filename(cfg: dict[str, Any]) -> str:
         if wt_src.lower().endswith(".bam"):
             bam_sample, _, _ = _parse_semantic_bam_filename(_any_basename(wt_src))
             if bam_sample:
-                wt_tok = _sanitize_file_token(bam_sample, max_len=36)
+                wt_tok = _sanitize_file_token(bam_sample, max_len=64)
         if not wt_tok:
             wt_tok = _extract_clean_sample_token(wt_src)
         if mut_tok and wt_tok and mut_tok.lower() != wt_tok.lower():

@@ -173,9 +173,10 @@ class TestV310AuditLogicAndAutoSetup(unittest.TestCase):
         self.assertNotIn("# MutMap Studio · 上游生信工具链", up_txt)
         self.assertNotIn("可在 MutMap Studio 点击", up_txt)
 
-        # Link hygiene
+        # Link hygiene: download anchors must not hardcode href="#" (prevents accidental index.html downloads)
         for aid in ("link-up-run-sh", "link-up-setup-sh", "link-up-env-yml"):
-            self.assertIn(f'id="{aid}" href="#"', html)
+            self.assertIn(f'id="{aid}"', html)
+            self.assertNotIn(f'id="{aid}" href="#"', html)
         self.assertIn('id="btn-preview-report" href="#" target="_blank" rel="noopener noreferrer"', html)
         self.assertIn('id="btn-brief-fullscreen-viewer" href="#" target="_blank" rel="noopener noreferrer"', html)
 

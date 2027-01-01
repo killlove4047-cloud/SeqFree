@@ -13,19 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReleaseConsistencyTests(unittest.TestCase):
     def test_version_matches_metadata_and_assets(self) -> None:
-        self.assertEqual(__version__, "3.1.1")
+        self.assertEqual(__version__, "3.2.0")
 
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        self.assertRegex(pyproject, r'version\s*=\s*"3\.1\.1"')
+        self.assertRegex(pyproject, r'version\s*=\s*"3\.2\.0"')
 
         citation = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
-        self.assertRegex(citation, r'version:\s*"3\.1\.1"')
+        self.assertRegex(citation, r'version:\s*"3\.2\.0"')
 
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("styles.css?v=3.1.1", html)
-        self.assertIn("guide.css?v=3.1.1", html)
-        self.assertIn("app.js?v=3.1.1", html)
-        self.assertIn("monitor.js?v=3.1.1", html)
+        self.assertIn("styles.css?v=3.2.0", html)
+        self.assertIn("guide.css?v=3.2.0", html)
+        self.assertIn("app.js?v=3.2.0", html)
+        self.assertIn("monitor.js?v=3.2.0", html)
         self.assertNotIn("?v=1.3.7", html)
         self.assertNotRegex(html, r"\?v=1\.3\.2(?!\d)")
         self.assertNotIn("?v=1.3.3", html)
@@ -34,7 +34,7 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertNotIn("?v=1.3.6", html)
 
         app_js = (ROOT / "app" / "static" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("SeqFree v3.1.1", app_js)
+        self.assertIn("SeqFree v3.2.0", app_js)
         self.assertNotRegex(app_js, r"PhenoBSA v1\.3\.2(?!\d)")
         self.assertNotIn("PhenoBSA v1.3.4", app_js)
         self.assertNotIn("PhenoBSA v1.3.5", app_js)
@@ -42,7 +42,7 @@ class ReleaseConsistencyTests(unittest.TestCase):
 
     def test_readme_and_docs_accuracy(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("3.1.1", readme)
+        self.assertIn("3.2.0", readme)
         self.assertIn("32", readme)
         self.assertNotIn(">100 enzymes", readme)
         self.assertNotIn("Wet-Lab Marker Output", readme)
@@ -65,14 +65,14 @@ class ReleaseConsistencyTests(unittest.TestCase):
 
         if qs_path.is_file() and zh_path.is_file():
             quickstart = qs_path.read_text(encoding="utf-8")
-            self.assertIn("3.1.1", quickstart)
+            self.assertIn("3.2.0", quickstart)
             self.assertNotRegex(quickstart, r"1\.3\.2(?!\d)")
             self.assertNotIn("1.3.4", quickstart)
             self.assertNotIn("1.3.5", quickstart)
             self.assertNotIn("1.3.6", quickstart)
 
             zh_guide = zh_path.read_text(encoding="utf-8")
-            self.assertIn("3.1.1", zh_guide)
+            self.assertIn("3.2.0", zh_guide)
             self.assertNotRegex(zh_guide, r"1\.3\.2(?!\d)")
             self.assertNotIn("1.3.4", zh_guide)
             self.assertNotIn("1.3.5", zh_guide)
@@ -85,7 +85,7 @@ class ReleaseConsistencyTests(unittest.TestCase):
                 self.assertNotIn("无需另装 Python", zh_guide)
         elif mac_guide.is_file():
             mac_text = mac_guide.read_text(encoding="utf-8")
-            self.assertIn("3.1.1", mac_text)
+            self.assertIn("3.2.0", mac_text)
             self.assertNotIn("Windows Portable", mac_text)
             self.assertFalse((ROOT / "README_QuickStart.txt").is_file())
             self.assertFalse((ROOT / "使用说明.txt").is_file())

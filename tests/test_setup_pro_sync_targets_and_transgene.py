@@ -101,7 +101,8 @@ class TestSetupProSyncTargetsAndTransgene(unittest.TestCase):
                 threads=4,
             )
             from app.routers import transgene as tg_router
-            with mock.patch.object(tg_router, "_submit_once", side_effect=fake_submit):
+            with mock.patch.object(tg_router, "_submit_once", side_effect=fake_submit), \
+                 mock.patch("app.upstream_pipeline.detect_upstream_env", return_value={"can_run_wsl": True, "tools": {"samtools": True, "minibwa": True, "fastp": True}}):
                 resp = main_mod.api_create_transgene_job(req)
             self.assertEqual(resp["job"]["id"], "mock_tg_job")
             self.assertFalse(captured.get("dedup_pcr"))

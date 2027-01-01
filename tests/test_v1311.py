@@ -98,12 +98,14 @@ class ExportTests(unittest.TestCase):
 
 class RuntimeTests(unittest.TestCase):
     def test_retry_guard_only_active_same_input(self):
+        from collections import OrderedDict
         import app.main as main
+        import app.routers._shared as shared
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/'vcf';p.write_text('a')
             mgr=Mock();mgr.create_and_start_job.side_effect=[{'id':'a','status':'queued'},{'id':'b','status':'queued'},{'id':'c','status':'queued'}]
             mgr.get_job.return_value={'id':'a','status':'running'}
-            with patch.object(main,'job_manager',mgr),patch.object(main,'_recent_submissions',main.OrderedDict()):
+            with patch.object(main,'job_manager',mgr),patch.object(shared,'_recent_submissions',OrderedDict()):
                 cfg={'vcf_path':str(p),'mode':'mutmap'}
                 self.assertEqual(main._submit_once(cfg)['id'],'a');self.assertEqual(main._submit_once(cfg)['id'],'a')
                 self.assertEqual(mgr.create_and_start_job.call_count,1)
@@ -113,6 +115,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_valid_report_file_response_and_invalidation(self):
         import app.main as main
+        import app.routers.jobs as jobs_router
         from fastapi.responses import FileResponse, HTMLResponse
         from app.summary_report import CLONING_REPORT_MARKER, REPORT_LAYOUT_MARKER
         with tempfile.TemporaryDirectory() as td:
@@ -120,7 +123,7 @@ class RuntimeTests(unittest.TestCase):
             text=CLONING_REPORT_MARKER+REPORT_LAYOUT_MARKER+'<html>report</html>'
             for f in ['report.html','cloning_report.en.html']:(d/f).write_text(text)
             job={'id':'x','name':'x','status':'completed','out_dir':td}
-            with patch.object(main.job_manager,'get_job',return_value=job),patch.object(main.job_manager,'get_job_results',return_value={'job':job}),patch.object(main,'build_cloning_summary_report_html',return_value=text) as build:
+            with patch.object(main.job_manager,'get_job',return_value=job),patch.object(main.job_manager,'get_job_results',return_value={'job':job}),patch.object(jobs_router,'build_cloning_summary_report_html',return_value=text) as build:
                 r=main.api_job_summary_report('x',True,'en')
                 self.assertIsInstance(r,FileResponse);build.assert_not_called()
                 os.utime(plot,(os.path.getmtime(plot)+10,os.path.getmtime(plot)+10))

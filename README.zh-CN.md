@@ -1,4 +1,4 @@
-# SeqFree v3.1.1
+# SeqFree v3.2.0
 
 <p align="center">
   <a href="README.md">English</a> | <strong>简体中文</strong>
@@ -14,7 +14,7 @@
 
 **SeqFree** 是一款开源、跨平台（**Windows 10/11 便携版** & **macOS Apple Silicon / Intel**）的植物常规全基因组重测序一体化桌面软件，让科研人员无需编写命令行、无需依赖超算集群、也无需高额分析外包，即可在普通办公电脑上完成从原始测序数据到候选基因与分子标记设计的全流程分析。
 
-完整更新说明见 [CHANGELOG_3.1.1.md](CHANGELOG_3.1.1.md)，双端安装包请在 [GitHub Releases](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 直接下载。
+完整更新说明见 [CHANGELOG_3.2.0.md](CHANGELOG_3.2.0.md)，双端安装包请在 [GitHub Releases](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 直接下载。
 
 ---
 
@@ -36,7 +36,7 @@
 ## 核心特性
 
 - **零门槛本地原位分析**：采用系统原生文件选择器，大体积 FASTQ/BAM/VCF 原位读取不拷贝至 C 盘；支持中英文一键无损切换。
-- **个人电脑级上游全流程（`FASTQ → VCF`）**：Windows Full 完整版（`120.6 MB`）内置 `20.6 MB` 精简离线生信工具包（`fastp`、`minibwa`、`bwa-mem2`、`bwa`、`minimap2`、`samtools`、`bcftools`）与 `16.3 MB` 微软官方 `wsl_update_x64.msi`（`53.3 MB` Lite 轻量版首次配置 WSL2 时按需联网下载）；macOS 端采用本机原生工具链；自适应线程与排序内存预算、16 GB 低内存防爆机制、外置 USB 盘 I/O 保护、2–10 Mb BED 动态分块并行检出、历史 WT BAM 自动复用、任务结束自动回收 WSL2 页缓存与中间 Clean Data，支持热重启与断点续跑。
+- **个人电脑级上游全流程（`FASTQ → VCF`）**：Windows Full 完整版（`120.3 MiB`）内置 `20.6 MiB` 精简离线生信工具包（`fastp`、`minibwa`、`bwa-mem2`、`bwa`、`minimap2`、`samtools`、`bcftools`）与 `16.3 MiB` 微软官方 `wsl_update_x64.msi`（`53.3 MiB` Lite 轻量版首次配置 WSL2 时按需联网下载）；macOS 端采用本机原生工具链；自适应线程与排序内存预算、16 GB 低内存防爆机制、外置 USB 盘 I/O 保护、2–10 Mb BED 动态分块并行检出、历史 WT BAM 自动复用、任务结束自动回收 WSL2 页缓存与中间 Clean Data，支持热重启与断点续跑。
 - **内置多作物离线知识库**：
   - **41,791 个已克隆/功能注释基因**（覆盖水稻 4,554 个 FunRiceGenes 克隆基因 + Oryzabase + 33,663 对 RAP–MSU 映射 + **10 套水稻品种 309,072 条同源注释桥**、拟南芥 TAIR/Araport11、玉米 MaizeGDB B73 v5、番茄 SGN、大豆 SoyBase，并支持任意物种自定义 CSV/TSV 导入）；
   - **762,257 个基因**的 **Pfam / InterPro / UniProt** 蛋白结构域离线注释（覆盖 **16 种常用植物**；Full/macOS 版内置，Lite 版可按需选装 `ProteinDomains-Addon`）；
@@ -49,14 +49,14 @@
 
 ### 方式一 · Windows 便携版（Windows 10/11 x64，内置 Python 3.12）
 
-1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-Windows-Portable-3.1.1-Lite.zip`**（`53.3 MB`，推荐轻量下载）或 **`SeqFree-Windows-Portable-3.1.1.zip`**（`120.6 MB`，完整离线版内置 16 物种蛋白结构域库、`20.6 MB` 离线 WSL2 生信包与 `16.3 MB` `wsl_update_x64.msi`），解压至剩余空间充足的非系统盘可写目录（如 `D:\SeqFree-3.1.1`）。
+1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-Windows-Portable-3.2.0-Lite.zip`**（`53.3 MiB`，推荐轻量下载）或 **`SeqFree-Windows-Portable-3.2.0.zip`**（`120.3 MiB`，完整离线版内置 16 物种蛋白结构域库、`20.6 MiB` 离线 WSL2 生信包与 `16.3 MiB` `wsl_update_x64.msi`），解压至剩余空间充足的非系统盘可写目录（如 `D:\SeqFree-3.2.0`）。
 2. 若托盘中有旧版本在运行请先退出，双击 **`SeqFree.exe`**（或英文界面 **`Start_in_English.cmd`**）即可打开工作台。
 3. 离线 VCF/BAM/SAM 分析与全部 5 分钟内置示例无需 WSL2 即可立即运行；如需本机处理 FASTQ 原始数据，按工作台引导一键完成 WSL2 环境部署即可（Full 版自带离线安装包，Lite 版首次按需联网下载）。
-4. *（Lite 版可选扩展）* 如需离线 16 物种蛋白结构域注释，下载 **`SeqFree-ProteinDomains-Addon-3.1.1.zip`**（`26.3 MB`）解压至 `app/data/` 即可。
+4. *（Lite 版可选扩展）* 如需离线 16 物种蛋白结构域注释，下载 **`SeqFree-ProteinDomains-Addon-3.2.0.zip`**（`26.3 MiB`）解压至 `app/data/` 即可。
 
 ### 方式二 · macOS 版（Apple Silicon M1–M4 & Intel）
 
-1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-macOS-3.1.1.zip`**（`36.2 MB`，推荐完整版）或 **`SeqFree-macOS-3.1.1-Lite.zip`**（`9.7 MB`）并解压至可写目录。
+1. 从 [最新 Release](https://github.com/killlove4047-cloud/SeqFree/releases/latest) 下载 **`SeqFree-macOS-3.2.0.zip`**（`36.2 MiB`，推荐完整版）或 **`SeqFree-macOS-3.2.0-Lite.zip`**（`9.6 MiB`）并解压至可写目录。
 2. 双击 **`启动_SeqFree.command`**（英文界面可双击 **`Start_SeqFree_EN.command`**）。首次运行将自动检测 Python 3.10–3.13 并在 `~/.seqfree/venv-3.1` 构建跨版本共享虚拟环境（仅首次约 1–3 分钟，后续重启或升级版本均秒开）。
 3. 离线 VCF 分析、材料对比、转基因 BAM/SAM 检测与纯 NumPy 双基因组比对开箱即用；如需本机处理 FASTQ 与 `minimap2` 双基因组比对，运行目录内的 **`安装上游生信工具_macOS.command`** 即可。首次遇到 macOS 安全拦截请参阅压缩包内 `【首次打不开点这里】macOS放行说明.txt`（或仓库内 [MACOS_GATEKEEPER.txt](docs/zh-CN/MACOS_GATEKEEPER.txt)）。
 
@@ -78,18 +78,18 @@ python -m app.main    # 浏览器访问 http://127.0.0.1:18765
 
 ---
 
-## 跨平台实测验证基准（24 组跨平台运行 + 4 组正式 v3.1.1 回归验证，0 OOM）
+## 跨平台实测验证基准（24 组跨端基准 + 12 株系分层 W2 队列 + v3.2.0 全套回归，0 OOM）
 
-在两台普通个人电脑——**Windows 10 台式机**（Intel Core i5-12400，12 线程，31.8 GB 内存，24 GB WSL2）与 **无风扇 MacBook Air M4**（10 核，16.0 GB 统一内存）——上，基于 4 组公开发表的高质量数据集（基因组跨度 `120 Mb–2.18 Gb`，18 倍跨度）完成 24 组基准运行与 4 组正式 v3.1.1 全流程回归验证（W1–W4 变异表与 v3.1.0 100% 字节一致）：
+在两台普通个人电脑——**Windows 10 台式机**（Intel Core i5-12400，12 线程，31.8 GB 内存，24 GB WSL2）与 **无风扇 MacBook Air M4**（10 核，16.0 GB 统一内存）——上，基于 4 组公开发表的高质量数据集（基因组跨度 `120 Mb–2.18 Gb`，18 倍跨度）完成跨平台基准测试与 **SeqFree v3.2.0** 科学加固回归验证：
 
-| 工作流 | 公开验证数据集与参考基因组 | Windows i5-12400 | MacBook Air M4 (16 GB) | 核心实测结果与跨系统一致性 |
+| 工作流 | 公开验证数据集与参考基因组 | Windows i5-12400 | MacBook Air M4 (16 GB) | 核心实测结果与 v3.2.0 算法加固成效 |
 | :--- | :--- | :---: | :---: | :--- |
-| **W1 · 水稻基因定位** | *OsLHY*/*lem1*（`PRJCA084682`，~18 Gb Clean，NIP_MSU7；Sun *et al.*, 2021, *PBJ*） | 22.1 分钟（SSD）<br>36.9 分钟（USB） | 15.5 分钟 | **双端 100% 完全一致** · 583 变异锁定 Chr8:0.00–8.60 Mb 首选峰（压制 12 个 `ED⁴` 单算法假峰），**因果基因 *OsLHY*/*OsCCA1*（`LOC_Os08g06110`, `p.Arg15Lys`, `SI=1.00`, `DP=16×`）为唯一 `SI≥0.90` 的 `HIGH/MODERATE` 变异，在完整库与关闭知识库（No-KB）下均稳居第 1 位** |
-| **W1 · 拟南芥基因定位** | *dii365.3*/*CYP83A1*（`PRJNA646686`，11.6 Gb Clean，TAIR10；Casanova-Sáez *et al.*, 2025） | 15.9 分钟 | 12.8 分钟 | **双端 100% 完全一致** · 1,084 变异锁定 **Chr4 六段三指标支持区间**（0.50–14.95 Mb，`G'=76.51`, `FDR=2.02×10⁻⁴`，复现原研究 Easymap 定位），同时检出 *CYP83A1* 两个已发表 EMS 错义突变（`p.Thr178Met` 与 `p.Arg401Cys`，区间内唯一双命中基因，No-KB 排名 #4/52） |
-| **W1 · 2.18 Gb 玉米无亲本定位** | *gt1*;*ra3-rzl4*（`PRJNA656888` / `SRR12442711`，30.0 Gb，B73 v5；Klein *et al.*, 2022, *PNAS*） | 7.54 小时<br>（225 分块 7.9 分，0 OOM） | 6.41 小时<br>（225 分块 6.2 分，0 OOM） | **99.985% 原始 VCF 一致**（`913,373` vs `913,356` 保留变异） · 大基因组区间恢复与 16 GB 扩展性验证：双端零 OOM 一致锁定主染色体 Chr1（`gt1`/A619）与 Chr7:167.00–183.50 Mb（***RA3***, `G'=27.18`, `FDR=7.56×10⁻¹¹`；另有 8 条未挂载短 scaffold 经 `--min-contig-len 10 Mb` 过滤；因果位点 `Chr7:175,983,580 C>T` 在 12× 读段中 100% 存在但因侧翼 A619 内含子多态性被默认 `bcftools -C 50` 降权过滤） |
-| **W2 · 三株系转基因审计** | 水稻 TKC2（`PRJNA1254482`，3.0 Gb 原始读段/株系 [质控后 2.98 Gb] ± 4.0 Gb 原始 WT `SRR34298246`；Zhu *et al.*, 2025, *PBJ*） | 12.7 分钟（无WT，3L）<br>19.8 分钟（+WT，3L）<br>13.0 分钟（+WT，1L） | 3.4–3.5 分钟（无WT，1L）<br>8.7 分钟（+WT，1L） | **三株系案例级 3/3 准确判别（±WT）** · 21-mer 自动排除 5/46 个高同源元件（≥50% 屏蔽：4 个 100% + *ZmAA1* 67.4%，实际参评 **41 个**）：Cat1 RUBY+（`FAIL: 16/41` 含 *HvLTP2*，2 HIGH 断点）、**绿苗转基因逃逸株 Cat2**（`FAIL: 15/41` 含 100% RUBY 与 99.6% zCas9，3 HIGH 断点）、对照 Cat3（`PASS: 0/41` 达标命中；`CaMV_35S_Promoter` 存在 2 条读段 / 52 bp [6.7%] 亚阈值覆盖，0 断点） |
-| **W3 · 配对 WT 差异与靶点评估** | 水稻 *SE5* 三株系 ±自有 WT 完整消融（`PRJNA1254482`，3.0 Gb 原始/株系，ZH11；Zhu *et al.*, 2025, *PBJ*） | 5.9–7.1 分钟（无WT）<br>12.3–14.0 分钟（+WT） | 8.8 分钟（Cat1 +WT） | **Cat1 双端 100% 字节一致** · 配对自有 WT 使三株系保留变异记录减少 **91.9%（Cat1: 8,934→726）**、**91.4%（Cat2: 8,905→770）** 与 **91.0%（Cat3: 8,108→731）**；*SE5* 靶点 Cat1（`Chr6:24,520,686 GA>GAA`, `0/1`, `AF=0.43`, `DP=7×`）通过默认 `DP≥5` 过滤（不区分杂合与嵌合），Cat2（4×）与 Cat3（−3 bp, 3×）仅见于未过滤原始 VCF |
-| **W4 · 双基因组组装差异比对** | NIP_MSU7 (ref) → ZH11 (query)，~375 Mb（Kawahara *et al.*, 2013；Qin *et al.*, 2021） | 9.3 分钟（`minimap2`）<br>2.4 分钟（`pure-NumPy`，免 WSL2） | 4.5 分钟（`minimap2`）<br>1.4 分钟（`pure-NumPy`） | **每套引擎双端 100% 完全一致** · `minimap2` v2.31（`342,202` 小变异、`1,124` 条 `>1 kb` SV、`28,849` 基因）；零依赖纯 NumPy 引擎提速 3.2–3.9×（`335,248` 小变异、`1,747` 条 `>1 kb` SV + `668` 条 `≤1 kb` 复杂差异区），共享 `27,564` 个变异基因（`99.0% / 95.5%`，其中 `19,874 [72.1%]` 共享至少 1 个精确变异）、`7,913` 个 `HIGH/MODERATE` 基因（`97.7% / 88.2%`）及 `162,346` 个精确 SNP（Jaccard `54.2%`，`Chr6:12–18 Mb` 解释 `90.8%` 的 `minimap2` 独有 Chr6 SNP） |
+| **W1 · 水稻基因定位** | *OsLHY*/*lem1*（`PRJCA084682`，~18 Gb Clean，NIP_MSU7；Sun *et al.*, 2021, *PBJ*） | 22.1 分钟（SSD）<br>36.9 分钟（USB） | 15.5 分钟 | **双端 100% 一致** · v3.2.0 统一 `N_VARIANTS ≥ 3` 门槛后，多算法双指标区间由 7 个收敛至 **2 个**（Chr8 首峰 `2.40 Mb`, `SI=0.967`, 3 SNPs，与 `candidate_regions.tsv` 100% 统一）；**因果基因 *OsLHY*（`p.Arg15Lys`, `DP=16×`）在完整库与关闭知识库（No-KB）下均稳居 #1/21** |
+| **W1 · 拟南芥基因定位** | *dii365.3*/*CYP83A1*（`PRJNA646686`，11.6 Gb Clean，TAIR10；Casanova-Sáez *et al.*, 2025） | 15.9 分钟 | 12.8 分钟 | **双端 100% 一致** · 1,084 变异锁定 **Chr4 三算法共识区间**（峰顶 `8.05 Mb`, `G'=76.51`, `FDR=2.02×10⁻⁴`，复现 Easymap），在默认 `N=20` 与已发表 `N=35` 下均完整检出 *CYP83A1* 双错义突变（`p.Thr178Met` / `p.Arg401Cys`） |
+| **W1 · 2.18 Gb 玉米无亲本定位** | *gt1*;*ra3-rzl4*（`PRJNA656888` / `SRR12442711`，30.0 Gb，B73 v5；Klein *et al.*, 2022, *PNAS*） | 7.54 小时<br>（225 分块 7.9 分，0 OOM） | 6.41 小时<br>（225 分块 6.2 分，0 OOM） | **99.985% 原始 VCF 一致** · v3.2.0 统一 `N_VARIANTS ≥ 3` 使未挂载短 scaffold 三算法噪点由 8 条降至仅 **1 条**（`scaf_88`），精准锁定主染色体 Chr1（`gt1`/A619）与 Chr7:167.00–183.50 Mb（***RA3***, `FDR=7.56×10⁻¹¹`，`N=238` 保持稳定）；因果碱基 `Chr7:175,983,580 C>T` 在去掉 `-C 50` 后以 12× / 100% T 检出 |
+| **W2 · 12 株系分层转基因审计** | 水稻 TKC2（`PRJNA1254482`，3.0 Gb 原始/株系 ± 4.0 Gb 原始 WT `SRR34298246`；Zhu *et al.*, 2025, *PBJ*） | 52.3 分钟（12L +WT，4.4 分/株）<br>12.7 / 19.8 分钟（3L ±WT） | 3.4–3.5 分钟（1L 无WT）<br>8.7 分钟（1L +WT） | **12/12 与原研究 WGS 100% 一致（±WT）**：灵敏度 **100%（7/7，含全部 3 株绿苗逃逸）**、特异度 **100%（5/5，成功将 PCR+/WGS− 争议株 `4-SE5-3-17` 判为 PASS）**（参评 41/46 元件）。v3.2.0 完整保留全部非零亚阈值记录（Cat3 `CaMV_35S`: 2 reads, `252 bp` [32.3% ≥1×; `52 bp` ≥2×]）、公开全部 5 条 `wt_panel_hits`，并自动将载体内部 `OsUbi-intron` 与 `P-OsNFYB1` 断点降级为 `LOW_INTERNAL` |
+| **W3 · 配对 WT 差异与靶点评估** | 水稻 *SE5* 三株系 ±自有 WT 消融（`PRJNA1254482`，3.0 Gb 原始/株系，ZH11；Zhu *et al.*, 2025, *PBJ*） | 5.9–7.1 分钟（无WT）<br>12.3–14.0 分钟（+WT） | 8.8 分钟（Cat1 +WT） | **Cat1 双端 100% 字节一致** · 配对自有 WT 使 `DP ≥ 5` 保留记录减少 **91.9% / 91.4% / 91.0%**；v3.2.0 加固靶点通道（强制 `alt_ad ≥ 2` + BAM 深度核验 + 旁侧 SNP 分离）准确提示全部 3 株 *SE5* 候选变异（Cat1 主通道，Cat2 4× / Cat3 3× 隔离救回） |
+| **W4 · 双基因组组装差异比对** | NIP_MSU7 (ref) → ZH11 (query)，~375 Mb（Kawahara *et al.*, 2013；Qin *et al.*, 2021） | 9.3 分钟（`minimap2`）<br>**2.18 分钟**（`pure-NumPy` v3.2.0，免 WSL2） | 4.5 分钟（`minimap2`）<br>1.4 分钟（`pure-NumPy`） | **v3.2.0 纯 NumPy 核心飞跃**：内置 Tan *et al.* (2015) 左对齐使原生 InDel 与 `minimap2` 精确 Jaccard **跃升 3.3 倍（`16.1% → 53.5%`）**、共享 ≥1 个精确变异基因占比升至 **`98.5%`（27,234 / 27,636）**；真碱基覆盖率 **`95.46%`**；新增局部倒位检出 **`18` 个 `SV_INV`**（严格拆分 `1,763` 条 `>1 kb` INS/DEL 与 `677` 条 `UNRESOLVED_COMPLEX`）；合成 Chr1 真值严格双端 `≤5 bp` SV F1 达 **100.0%（40/40）**，400 kb 三种子倒位测试 **3/3 精准识别** |
 
 ---
 

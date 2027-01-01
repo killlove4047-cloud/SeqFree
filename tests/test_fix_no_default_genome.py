@@ -63,7 +63,7 @@ class TestNoDefaultGenomeSelection(unittest.TestCase):
 
     def test_index_html_cache_buster_updated(self) -> None:
         html = INDEX_HTML.read_text(encoding="utf-8")
-        self.assertRegex(html, r"/static/app\.js\?v=\d+\.\d+\.\d+\.\d+")
+        self.assertRegex(html, r"/static/app\.js\?v=\d+\.\d+\.\d+(?:\.\d+)?")
 
     def test_backend_fastq_does_not_auto_select_ready_nipponbare(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

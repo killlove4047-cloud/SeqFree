@@ -690,7 +690,9 @@ def run_multi_method_cross_validation(
     gp_col = np.full(len(win_df), np.nan, dtype=np.float64)
     ed_col = np.full(len(win_df), np.nan, dtype=np.float64)
     ed4_col = np.full(len(win_df), np.nan, dtype=np.float64)
+    nvars_col = np.zeros(len(win_df), dtype=np.int64)
     half_win_bp = max(window_bp * 0.5, 500.0)
+    total_eval_sites = 0
 
     groups = win_df.groupby("CHROM", sort=False)
     for i, (chrom, grp) in enumerate(groups, 1):
@@ -707,6 +709,7 @@ def run_multi_method_cross_validation(
             recs.sort(key=lambda r: r[0])
             arr = np.asarray(recs, dtype=np.float64)
         pos_arr = arr[:, 0]
+        total_eval_sites += len(pos_arr)
         n1, n2, n3, n4 = arr[:, 1], arr[:, 2], arr[:, 3], arr[:, 4]
 
         g_vals = _compute_g_stat(n1, n2, n3, n4)
@@ -722,12 +725,25 @@ def run_multi_method_cross_validation(
         gp_col[idxs], ed_col[idxs], ed4_col[idxs] = _smooth_columns(
             pos_arr, (g_vals, ed_vals, ed4_vals), centers, half_win_bp
         )
+        # v3.2.0: 精确回算每个滑窗内过滤后位点总数 N_VARIANTS，使 >=3 SNPs/window 防单点噪声明规则与 candidate_regions.tsv 完全统一
+        w_starts = np.maximum(1.0, centers - half_win_bp + 1.0)
+        w_ends = np.maximum(w_starts, centers + half_win_bp)
+        nvars_col[idxs] = (
+            np.searchsorted(pos_arr, w_ends, side="right")
+            - np.searchsorted(pos_arr, w_starts - 1.0, side="right")
+        ).astype(np.int64)
 
     print("[多算法交叉验证] 正在汇总窗口与共识区间", flush=True)
     # 保留空窗口 NaN，避免无位点窗口在分布估计和图线上形成假零值谷
     win_df["G_prime"] = gp_col
     win_df["ED"] = ed_col
     win_df["ED4"] = ed4_col
+    if "N_VARIANTS" not in win_df.columns:
+        win_df["N_VARIANTS"] = nvars_col
+    else:
+        win_df["N_VARIANTS"] = pd.to_numeric(win_df["N_VARIANTS"], errors="coerce").fillna(
+            pd.Series(nvars_col, index=win_df.index)
+        ).astype(np.int64)
 
     # 3. G'-value 非参数对数正态空分布 + Benjamini-Hochberg FDR（Magwene et al. 2011）
     pos_gp = np.where(np.isfinite(gp_col), gp_col, 0.0)
@@ -775,13 +791,14 @@ def run_multi_method_cross_validation(
         ed4_med = 0.0
         ed4_thresh = float("inf")
 
-    # 5. 三算法显著掩码与共识区间
+    # 5. 三算法显著掩码与共识区间（与 MutMap window.py 统一：总位点数 >= 20 时默认要求每窗 >= 3 个 SNP）
+    eff_min_win_vars = 3 if total_eval_sites >= 20 else 1
     if mutmap_plus:
         snp_sig = win_df["mean_SNPindex"].abs().to_numpy() > win_df["mean_p95"].abs().to_numpy() + 1e-12
     else:
         snp_sig = win_df["mean_SNPindex"].to_numpy() > win_df["mean_p95"].abs().to_numpy() + 1e-12
-    if "N_VARIANTS" in win_df.columns:
-        snp_sig = snp_sig & (win_df["N_VARIANTS"].to_numpy(dtype=np.float64) >= 3)
+    if "N_VARIANTS" in win_df.columns and eff_min_win_vars > 1:
+        snp_sig = snp_sig & (win_df["N_VARIANTS"].to_numpy(dtype=np.float64) >= eff_min_win_vars)
     gp_sig = (fdrs <= 0.05) & (pos_gp > 0)
     ed_sig = np.isfinite(ed4_arr) & (ed4_arr >= ed4_thresh) & (ed4_arr > 0)
 
@@ -859,6 +876,7 @@ def run_multi_method_cross_validation(
         "enabled": True,
         "mutmap_plus": mutmap_plus,
         "window_kb": window_kb,
+        "min_window_variants": eff_min_win_vars,
         "n_windows": int(len(win_df)),
         "methods_independence_note": (
             "三种方法均基于同一组等位基因深度（MutMap/MutMap+ 对比），属于不同统计变换与平滑视角的交叉核验，而非相互独立的生物学重复检验。"

@@ -2083,6 +2083,7 @@ def build_genotype_phenotype_analysis(
         "mode": mode,
         "detected_species": run_species,
         "kb_version": kb_stat.get("version"),
+        "kb_origin": kb_stat.get("origin"),
         "kb_total_genes": kb_stat.get("total_indexed_genes", 0),
         "kb_custom_count": kb_stat.get("custom_genes_count", 0),
         "kb_species_breakdown": kb_stat.get("species_breakdown", []),

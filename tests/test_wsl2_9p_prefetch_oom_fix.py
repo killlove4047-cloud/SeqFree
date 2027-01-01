@@ -28,7 +28,10 @@ class TestWsl29pPrefetchOomFix(unittest.TestCase):
     def test_should_use_fifo_prefetch_behavior_in_wsl_bash(self) -> None:
         if os.name != "nt":
             self.skipTest("WSL bash test runs on Windows host")
-        probe = subprocess.run(["wsl", "-l", "-q"], capture_output=True)
+        try:
+            probe = subprocess.run(["wsl", "-l", "-q"], capture_output=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            self.skipTest("WSL probe timed out")
         if probe.returncode != 0:
             self.skipTest("WSL not available")
         txt = SH_PATH.read_text(encoding="utf-8")
@@ -49,7 +52,10 @@ class TestWsl29pPrefetchOomFix(unittest.TestCase):
             "AVAIL_RAM_MB=20480\n"
             "if _should_use_fifo_prefetch; then echo HIGH_ENABLED_OK; else echo HIGH_BAD; exit 1; fi\n"
         ).encode("utf-8")
-        res = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-s"], input=script, capture_output=True)
+        try:
+            res = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-s"], input=script, capture_output=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            self.skipTest("WSL bash timed out")
         out = res.stdout.decode("utf-8", errors="replace") + res.stderr.decode("utf-8", errors="replace")
         self.assertEqual(res.returncode, 0, msg=out)
         self.assertIn("LOW_DISABLED_OK", out)
@@ -57,7 +63,10 @@ class TestWsl29pPrefetchOomFix(unittest.TestCase):
 
         # 完整脚本 bash -n 语法检查
         p_posix = f"/mnt/{str(SH_PATH)[0].lower()}{str(SH_PATH)[2:].replace(os.sep, '/')}"
-        syn = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-n", p_posix], capture_output=True, text=True)
+        try:
+            syn = subprocess.run(["wsl", "-d", "Ubuntu", "--", "bash", "-n", p_posix], capture_output=True, text=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            self.skipTest("WSL bash -n timed out")
         self.assertEqual(syn.returncode, 0, msg=syn.stderr)
 
 

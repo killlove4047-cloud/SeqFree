@@ -45,9 +45,9 @@ class TestQAAudit1322Fixes(unittest.TestCase):
         self.assertIn(r"(\d+(?:\.\d+)?)\s*秒", i18n)
 
         html = INDEX_HTML.read_text(encoding="utf-8")
-        self.assertRegex(html, r"/static/styles\.css\?v=\d+\.\d+\.\d+\.\d+")
-        self.assertRegex(html, r"/static/i18n\.js\?v=\d+\.\d+\.\d+\.\d+")
-        self.assertRegex(html, r"/static/app\.js\?v=\d+\.\d+\.\d+\.\d+")
+        self.assertRegex(html, r"/static/styles\.css\?v=\d+\.\d+\.\d+(?:\.\d+)?")
+        self.assertRegex(html, r"/static/i18n\.js\?v=\d+\.\d+\.\d+(?:\.\d+)?")
+        self.assertRegex(html, r"/static/app\.js\?v=\d+\.\d+\.\d+(?:\.\d+)?")
 
 
 if __name__ == "__main__":

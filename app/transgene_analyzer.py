@@ -1208,7 +1208,7 @@ def compute_host_self_mask(
     if not kmer_index:
         return masks, []
 
-    raw_hits: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    raw_hits: dict[str, list[tuple[int, int, str, int, int]]] = defaultdict(list)
 
     def _scan_chrom(chrom_name: str, seq_chunks: list[str]) -> None:
         if not chrom_name or not seq_chunks:
@@ -1242,7 +1242,7 @@ def compute_host_self_mask(
                         tr += 1
                     span_len = tr - tl
                     if span_len >= min_match_bp:
-                        raw_hits[cid].append((tl, tr, chrom_name))
+                        raw_hits[cid].append((tl, tr, chrom_name, hl + 1, hr))
                         if hr > max_ext_right:
                             max_ext_right = hr
                 else:
@@ -1257,7 +1257,7 @@ def compute_host_self_mask(
                         tl -= 1
                     span_len = tr - tl
                     if span_len >= min_match_bp:
-                        raw_hits[cid].append((tl, tr, chrom_name))
+                        raw_hits[cid].append((tl, tr, chrom_name, hl + 1, hr))
                         if hr > max_ext_right:
                             max_ext_right = hr
             pos = max(pos + stride, max_ext_right)
@@ -1285,15 +1285,18 @@ def compute_host_self_mask(
         seq_len = len(clean_targets[cid])
         ivs.sort()
         merged: list[list[Any]] = []
-        for s0, e0, ch in ivs:
+        for s0, e0, ch, hs1, he1 in ivs:
             ps0 = max(0, s0 - pad_len)
             pe0 = min(seq_len, e0 + pad_len)
             if not merged or ps0 > merged[-1][1] + 10:
-                merged.append([ps0, pe0, ch])
+                merged.append([ps0, pe0, ch, hs1, he1])
             else:
                 if pe0 > merged[-1][1]:
                     merged[-1][1] = pe0
-        for s0, e0, ch in merged:
+                if ch == merged[-1][2]:
+                    merged[-1][3] = min(merged[-1][3], hs1)
+                    merged[-1][4] = max(merged[-1][4], he1)
+        for s0, e0, ch, hs1, he1 in merged:
             masks[cid][s0:e0] = True
             regions.append({
                 "contig": cid,
@@ -1301,6 +1304,8 @@ def compute_host_self_mask(
                 "end": e0,
                 "length_bp": e0 - s0,
                 "host_chrom": ch,
+                "host_start": int(hs1),
+                "host_end": int(he1),
             })
 
     if cache_path:
@@ -1530,6 +1535,71 @@ def _classify_element_hit(cov_pct: float, covered_bp: int, mean_depth: float, ma
     return "ABSENT"
 
 
+def compute_panel_sequence_overlaps(
+    seqs: dict[str, str],
+    min_shared_bp: int = 30,
+) -> tuple[list[dict[str, Any]], dict[str, list[tuple[int, int, str]]]]:
+    """检测内置转基因面板条目间的精确共享子串（如 gRNA_Scaffold 与 inTGR-HDV 76 bp），支持独立区域读段统计。"""
+    ids = sorted(seqs.keys())
+    pairs: list[dict[str, Any]] = []
+    shared_intervals: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    k = max(15, min(25, min_shared_bp))
+    for i in range(len(ids)):
+        id_a = ids[i]
+        sa = (seqs[id_a] or "").upper()
+        if len(sa) < min_shared_bp:
+            continue
+        kmap: dict[str, list[int]] = defaultdict(list)
+        for p in range(0, len(sa) - k + 1):
+            kmap[sa[p : p + k]].append(p)
+        for j in range(i + 1, len(ids)):
+            id_b = ids[j]
+            sb_fwd = (seqs[id_b] or "").upper()
+            if len(sb_fwd) < min_shared_bp:
+                continue
+            best = (0, 0, 0, 0, 0, "+")
+            for strand, sb in (("+", sb_fwd), ("-", _revcomp_seq(sb_fwd))):
+                pos = 0
+                lim = len(sb) - k + 1
+                while pos < lim:
+                    hits = kmap.get(sb[pos : pos + k])
+                    if not hits:
+                        pos += 1
+                        continue
+                    adv = 1
+                    for pa in hits:
+                        la, lb = pa, pos
+                        while la > 0 and lb > 0 and sa[la - 1] == sb[lb - 1]:
+                            la -= 1
+                            lb -= 1
+                        ra, rb = pa + k, pos + k
+                        while ra < len(sa) and rb < len(sb) and sa[ra] == sb[rb]:
+                            ra += 1
+                            rb += 1
+                        slen = ra - la
+                        if slen >= min_shared_bp and slen > best[0]:
+                            if strand == "+":
+                                b_s, b_e = lb, rb
+                            else:
+                                b_s, b_e = len(sb_fwd) - rb, len(sb_fwd) - lb
+                            best = (slen, la, ra, b_s, b_e, strand)
+                        adv = max(adv, rb - pos)
+                    pos += adv
+            if best[0] >= min_shared_bp:
+                slen, a_s, a_e, b_s, b_e, st = best
+                pairs.append({
+                    "element_a": id_a,
+                    "element_b": id_b,
+                    "shared_bp": slen,
+                    "strand": st,
+                    "a_span": [a_s + 1, a_e],
+                    "b_span": [b_s + 1, b_e],
+                })
+                shared_intervals[id_a].append((a_s, a_e, id_b))
+                shared_intervals[id_b].append((b_s, b_e, id_a))
+    return pairs, shared_intervals
+
+
 def analyze_tdna_status(
     records: list[dict[str, Any]],
     vec_seqs: dict[str, str],
@@ -1540,6 +1610,8 @@ def analyze_tdna_status(
     wt_records: Optional[list[dict[str, Any]]] = None,
     gff_genes: Optional[dict[str, list[tuple[int, int, str, str]]]] = None,
     host_self_masks: Optional[dict[str, np.ndarray]] = None,
+    host_homolog_regions: Optional[list[dict[str, Any]]] = None,
+    panel_shared_intervals: Optional[dict[str, list[tuple[int, int, str]]]] = None,
 ) -> dict[str, Any]:
     """筛查载体与内置 46 植物转基因元件残留、骨架风险，并定位植物基因组插入位点。"""
     b_seqs = {k: v for k, v in (builtin_seqs or {}).items() if k not in vec_seqs}
@@ -1597,6 +1669,7 @@ def analyze_tdna_status(
                             "clip_side": clip_side,
                             "clip_seq": clip_seq,
                             "mapq": sa_mapq,
+                            "tg_contig": tg_contig,
                         },
                         tg_contig,
                         rec,
@@ -1611,6 +1684,7 @@ def analyze_tdna_status(
                     "clip_side": "",
                     "clip_seq": "",
                     "mapq": int(rec.get("mapq") or 0),
+                    "tg_contig": tg_contig,
                 },
                 tg_contig,
                 rec,
@@ -1646,6 +1720,7 @@ def analyze_tdna_status(
                         "clip_side": clip_side,
                         "clip_seq": clip_seq,
                         "mapq": int(rec.get("mapq") or 0),
+                        "tg_contig": sa_tg_contig,
                     },
                     sa_tg_contig,
                     None,
@@ -1660,6 +1735,7 @@ def analyze_tdna_status(
                         "clip_side": "",
                         "clip_seq": "",
                         "mapq": int(rec.get("mapq") or 0),
+                        "tg_contig": rec["rnext"],
                     },
                     rec["rnext"],
                     None,
@@ -1681,15 +1757,31 @@ def analyze_tdna_status(
 
     wt_masked_bp = 0
     wt_baseline_applied = bool(wt_records)
+    wt_panel_hits: list[dict[str, Any]] = []
     if wt_records:
         wt_custom_cov = {cid: np.zeros(len(seq), dtype=np.int32) for cid, seq in vec_seqs.items()}
         wt_builtin_cov = {eid: np.zeros(len(seq), dtype=np.int32) for eid, seq in b_seqs.items()}
+        wt_elem_reads: dict[str, int] = defaultdict(int)
         for wrec in wt_records:
             wr = wrec["rname"]
             if wr in wt_custom_cov:
                 _add_cov_interval(wt_custom_cov[wr], wrec["pos"], wrec["end"], wrap=True)
+                wt_elem_reads[wr] += 1
             elif wr in wt_builtin_cov:
                 _add_cov_interval(wt_builtin_cov[wr], wrec["pos"], wrec["end"], wrap=False)
+                wt_elem_reads[wr] += 1
+        for eid, warr in wt_builtin_cov.items():
+            wbp = int(np.sum(warr > 0))
+            if wbp > 0 or wt_elem_reads.get(eid, 0) > 0:
+                wt_panel_hits.append({
+                    "element_id": eid,
+                    "element_len": len(warr),
+                    "covered_bp_1x": wbp,
+                    "coverage_pct_1x": round(100.0 * wbp / max(1, len(warr)), 2),
+                    "mapped_reads": int(wt_elem_reads.get(eid, 0)),
+                    "mean_depth": round(float(np.mean(warr)), 3),
+                })
+        wt_panel_hits.sort(key=lambda x: (-x["mapped_reads"], -x["covered_bp_1x"]))
         for cid, arr in custom_cov.items():
             wmask = wt_custom_cov[cid] > 0
             wt_masked_bp += int(np.sum((arr > 0) & wmask))
@@ -1813,6 +1905,11 @@ def analyze_tdna_status(
                 })
 
     seen_elem_ids = {d["element_id"] for d in detected_elements}
+    subthreshold_elements: list[dict[str, Any]] = []
+    shared_iv_map = panel_shared_intervals or {}
+    g_depth = max(1.0, float(genome_mean_depth or 20.0))
+    frag_min_depth = round(max(2.0, min(5.0, 0.15 * g_depth)), 2)
+
     for eid, arr in builtin_cov.items():
         if eid in seen_elem_ids:
             continue
@@ -1822,6 +1919,22 @@ def analyze_tdna_status(
         xdepth = int(np.max(arr)) if len(arr) else 0
         mreads = builtin_reads.get(eid, 0)
         status = _classify_element_hit(cov_pct, cov_bp, mdepth, mreads)
+
+        # 统计非共享特有区域独立支持读段（透明化重叠条目）
+        ov_ivs = shared_iv_map.get(eid) or []
+        shared_with = sorted({other for _, _, other in ov_ivs})
+        if ov_ivs and mreads > 0:
+            uniq_mask = np.ones(len(arr), dtype=bool)
+            for s0, e0, _ in ov_ivs:
+                uniq_mask[max(0, s0) : min(len(arr), e0)] = False
+            uniq_arr = np.where(uniq_mask, arr, 0)
+            uniq_reads = sum(
+                1 for r in builtin_records.get(eid, [])
+                if _rec_has_unmasked_support(r, uniq_arr, wrap=False)
+            )
+        else:
+            uniq_reads = mreads
+
         if status != "ABSENT":
             meta = meta_by_id.get(eid, {})
             rtype = meta.get("region_type", "T-DNA")
@@ -1839,9 +1952,12 @@ def analyze_tdna_status(
                 "region_type_en": meta.get("region_type_en", rtype),
                 "status": status,
                 "coverage_pct": cov_pct,
+                "covered_bp": cov_bp,
                 "mean_depth": mdepth,
                 "max_depth": xdepth,
                 "mapped_reads": mreads,
+                "unique_region_reads": uniq_reads,
+                "shared_with": shared_with,
                 "element_len": len(arr),
                 "covered_start": sp_s,
                 "covered_end": sp_e,
@@ -1854,8 +1970,31 @@ def analyze_tdna_status(
                 "annotation_zh": meta.get("annotation_zh", ""),
                 "annotation_en": meta.get("annotation_en", ""),
             })
+        elif cov_bp > 0 or mreads > 0:
+            # v3.2.0: 透明保留所有低于报告阈值（ABSENT）但存在非零覆盖的原始 BAM 观测，杜绝与 ≥1x/≥2x 混淆
+            meta = meta_by_id.get(eid, {})
+            sp_s, sp_e = _cov_span(arr)
+            span_hi = _find_max_contiguous_span({eid: arr}, min_depth=frag_min_depth)
+            subthreshold_elements.append({
+                "element_id": eid,
+                "name_en": meta.get("name_en", eid),
+                "region_type": meta.get("region_type", "T-DNA"),
+                "status": "ABSENT",
+                "covered_bp_1x": cov_bp,
+                "coverage_pct_1x": round(100.0 * cov_bp / max(1, len(arr)), 2),
+                "element_len": len(arr),
+                "covered_start": sp_s,
+                "covered_end": sp_e,
+                "mean_depth": round(float(np.mean(arr)), 3),
+                "max_depth": xdepth,
+                "mapped_reads": mreads,
+                "max_contiguous_bp": int(span_hi["length_bp"]),
+                "max_contiguous_min_depth": frag_min_depth,
+                "max_contiguous_region": f"{span_hi['contig']}:{span_hi['start']}-{span_hi['end']}" if span_hi["length_bp"] > 0 else "-",
+            })
 
     detected_elements.sort(key=lambda d: (0 if d["status"] == "PRESENT" else 1, -d["coverage_pct"], -d["mean_depth"]))
+    subthreshold_elements.sort(key=lambda d: (-d["mapped_reads"], -d["covered_bp_1x"]))
 
     if has_custom:
         custom_all = np.concatenate(list(custom_cov.values())) if custom_cov else np.zeros(1, dtype=np.int32)
@@ -1875,15 +2014,22 @@ def analyze_tdna_status(
             mean_depth = 0.0
             max_depth = 0
 
-    g_depth = max(1.0, float(genome_mean_depth or 20.0))
     relative_depth = round(mean_depth / g_depth, 3) if mean_depth > 0 else 0.0
     copy_est = round(mean_depth / g_depth, 2) if (mean_depth >= 0.5 and cov_pct >= 5.0) else 0.0
 
-    frag_min_depth = round(max(2.0, min(5.0, 0.15 * g_depth)), 2)
     max_span = _find_max_contiguous_span(custom_cov if has_custom else builtin_cov, min_depth=frag_min_depth)
     max_contig_bp = int(max_span["length_bp"])
     max_contig_depth = float(max_span["mean_depth"])
     max_contig_region = f"{max_span['contig']}:{max_span['start']}-{max_span['end']}" if max_contig_bp > 0 else "-"
+
+    # 建立宿主同源区间索引，识别并降级载体自带宿主启动子/内含子产生的内部拼接伪断点
+    host_hom_by_chrom: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    for hreg in (host_homolog_regions or []):
+        hch = str(hreg.get("host_chrom") or "")
+        hs = int(hreg.get("host_start") or 0)
+        he = int(hreg.get("host_end") or 0)
+        if hch and hs > 0 and he >= hs:
+            host_hom_by_chrom[hch].append((hs, he, str(hreg.get("contig") or "")))
 
     # 聚类植物基因组上的转基因插入断点并做方向一致性与软剪切共识校验
     raw_breakpoints.sort(key=lambda b: (b["chrom"], b["pos"]))
@@ -1930,6 +2076,18 @@ def analyze_tdna_status(
         ins_pos = int(np.median([x["pos"] for x in cl]))
         ch = cl[0]["chrom"]
         gene_name, locus_note = _annotate_locus_gene(ch, ins_pos, genes_db)
+        linked_elems = sorted({str(x.get("tg_contig") or "") for x in cl if x.get("tg_contig")})
+        raw_confidence = confidence
+        junction_class = "CANDIDATE_INSERTION"
+        matched_hom_elem = ""
+        for hs, he, helem in host_hom_by_chrom.get(ch, []):
+            if (hs - 2000) <= ins_pos <= (he + 2000):
+                matched_hom_elem = helem
+                break
+        if matched_hom_elem:
+            junction_class = "INTERNAL_HOST_HOMOLOG"
+            confidence = "LOW_INTERNAL"
+            locus_note = f"{locus_note}; overlaps host-homologous panel locus ({matched_hom_elem})"
         insertion_loci.append({
             "chrom": ch,
             "pos": ins_pos,
@@ -1939,10 +2097,14 @@ def analyze_tdna_status(
             "strand_consistent": strand_consistent,
             "softclip_consensus_pct": consensus_pct,
             "confidence": confidence,
+            "raw_confidence": raw_confidence,
+            "junction_class": junction_class,
+            "cross_line_recurrent": False,
+            "linked_elements": linked_elems,
             "gene": gene_name,
             "locus_note": locus_note,
         })
-    insertion_loci.sort(key=lambda x: (-x["split_reads"], -x["reads"]))
+    insertion_loci.sort(key=lambda x: (0 if x["junction_class"] == "CANDIDATE_INSERTION" else 1, -x["split_reads"], -x["reads"]))
 
     has_present_elem = any(e["status"] == "PRESENT" for e in detected_elements)
     has_frag_elem = any(e["status"] == "FRAGMENT" for e in detected_elements)
@@ -1979,16 +2141,21 @@ def analyze_tdna_status(
         "copy_number_est": copy_est,
         "relative_depth": relative_depth,
         "max_contiguous_bp": max_contig_bp,
+        "max_contiguous_min_depth": frag_min_depth,
         "max_contiguous_depth": max_contig_depth,
         "max_contiguous_region": max_contig_region,
         "insertion_loci": insertion_loci[:20],
         "insertion_loci_total": len(insertion_loci),
+        "high_confidence_loci": sum(1 for l in insertion_loci if l.get("confidence") == "HIGH"),
+        "internal_junction_loci": sum(1 for l in insertion_loci if l.get("junction_class") != "CANDIDATE_INSERTION"),
         "detected_elements": detected_elements,
+        "subthreshold_elements": subthreshold_elements,
         "detected_elements_summary": elem_summary,
         "has_backbone_residual": has_backbone_residual,
         "panel_mode": panel_mode,
         "wt_baseline_applied": wt_baseline_applied,
         "wt_masked_bp": wt_masked_bp,
+        "wt_panel_hits": wt_panel_hits,
         "host_self_mask_applied": host_self_mask_applied,
         "host_masked_bp": host_masked_bp,
     }
@@ -2165,6 +2332,7 @@ def run_transgene_pipeline(
         host_self_masks=host_self_masks,
         exclude_ratio=host_exclude_ratio,
     )
+    panel_overlap_pairs, panel_shared_intervals = compute_panel_sequence_overlaps(active_builtin_seqs)
 
     target_regions: list[str] = []
     for vcid in vec_seqs:
@@ -2252,12 +2420,56 @@ def run_transgene_pipeline(
             wt_records=wt_records,
             gff_genes=gff_genes,
             host_self_masks=host_self_masks,
+            host_homolog_regions=host_homolog_regions,
+            panel_shared_intervals=panel_shared_intervals,
         )
         tdna_rows.append({"sample": sname, **tdna_res})
         for ins in tdna_res["insertion_loci"]:
             insertion_rows.append({"sample": sname, **ins})
         for el in tdna_res["detected_elements"]:
             element_rows.append({"sample": sname, **el})
+
+    # v3.2.0: 跨株系重复断点检测（同一宿主坐标 ±50 bp 在 ≥2 个独立株系重复出现且不连 T-DNA 边界 → 疑似载体自带宿主启动子/内含子内部连接）
+    if len(tdna_rows) >= 2 and len(insertion_rows) >= 2:
+        border_ids = {"T-DNA_LB_Region", "T-DNA_RB_Region"}
+        for i_loc, loc in enumerate(insertion_rows):
+            if loc.get("junction_class") != "CANDIDATE_INSERTION":
+                continue
+            linked = set(loc.get("linked_elements") or [])
+            if linked & border_ids:
+                continue
+            peer_samples = {
+                other["sample"]
+                for j_loc, other in enumerate(insertion_rows)
+                if j_loc != i_loc
+                and other["sample"] != loc["sample"]
+                and other["chrom"] == loc["chrom"]
+                and abs(int(other["pos"]) - int(loc["pos"])) <= 50
+            }
+            if peer_samples:
+                loc["cross_line_recurrent"] = True
+                loc["junction_class"] = "PUTATIVE_INTERNAL_JUNCTION"
+                loc["confidence"] = "LOW_INTERNAL"
+                loc["locus_note"] = (
+                    f"{loc.get('locus_note', '')}; recurrent within 50 bp across {len(peer_samples) + 1} lines "
+                    f"without T-DNA border linkage (putative internal vector host-promoter/intron junction)"
+                ).lstrip("; ")
+        # 同步回写每株系的 insertion_loci 与统计数
+        by_smp_ins: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for loc in insertion_rows:
+            by_smp_ins[loc["sample"]].append(loc)
+        for r in tdna_rows:
+            smp_loci = by_smp_ins.get(r["sample"], [])
+            for d_loc in r.get("insertion_loci") or []:
+                for src_loc in smp_loci:
+                    if d_loc["chrom"] == src_loc["chrom"] and d_loc["pos"] == src_loc["pos"]:
+                        d_loc["cross_line_recurrent"] = src_loc.get("cross_line_recurrent", False)
+                        d_loc["junction_class"] = src_loc.get("junction_class", "CANDIDATE_INSERTION")
+                        d_loc["confidence"] = src_loc.get("confidence", d_loc["confidence"])
+                        d_loc["locus_note"] = src_loc.get("locus_note", d_loc.get("locus_note", ""))
+                        break
+            r["high_confidence_loci"] = sum(1 for l in (r.get("insertion_loci") or []) if l.get("confidence") == "HIGH")
+            r["internal_junction_loci"] = sum(1 for l in (r.get("insertion_loci") or []) if l.get("junction_class") != "CANDIDATE_INSERTION")
 
     _emit("plot", "正在生成转基因检测汇总表、元件注释表、插入位点表与报告图表...")
     sum_headers = [
@@ -2299,11 +2511,18 @@ def run_transgene_pipeline(
     _write_sanitized_csv(os.path.join(tg_dir, "transgene_elements_detail.csv"), elem_headers, elem_table_rows)
     _write_tsv(os.path.join(tg_dir, "transgene_elements_detail.tsv"), elem_headers, elem_table_rows)
 
-    ins_headers = ["Sample", "Chrom", "Breakpoint_Pos", "Supporting_Reads", "Split_Reads", "Consensus_Pct", "Confidence", "Host_Gene", "Locus_Context"]
+    ins_headers = [
+        "Sample", "Chrom", "Breakpoint_Pos", "Supporting_Reads", "Split_Reads",
+        "Consensus_Pct", "Confidence", "Raw_Confidence", "Junction_Class",
+        "Linked_Elements", "Host_Gene", "Locus_Context",
+    ]
     ins_table_rows = [
         [
             ins["sample"], ins["chrom"], ins["pos"], ins["reads"],
-            ins.get("split_reads", 0), ins.get("softclip_consensus_pct", 0.0), ins.get("confidence", "MEDIUM"),
+            ins.get("split_reads", 0), ins.get("softclip_consensus_pct", 0.0),
+            ins.get("confidence", "MEDIUM"), ins.get("raw_confidence", ins.get("confidence", "MEDIUM")),
+            ins.get("junction_class", "CANDIDATE_INSERTION"),
+            ",".join(ins.get("linked_elements") or []) or "-",
             ins.get("gene", "-"), ins.get("locus_note", "Intergenic"),
         ]
         for ins in insertion_rows
@@ -2334,8 +2553,10 @@ def run_transgene_pipeline(
             "n_elements": len(active_builtin_seqs),
             "deduped_builtin_elements": deduped_builtin_ids,
             "host_excluded_builtin_ids": host_excluded_builtin_ids,
+            "overlapping_pairs": panel_overlap_pairs,
             "categories": sorted({e["category"] for e in get_builtin_transgene_elements(include_sequence=False)}) if use_builtin_panel else [],
         },
+        "wt_panel_hits": (tdna_rows[0].get("wt_panel_hits") or []) if tdna_rows else [],
         "host_homolog_regions": host_homolog_regions,
         "host_excluded_builtin_ids": host_excluded_builtin_ids,
         "custom_vector_annotations": vector_annotations,

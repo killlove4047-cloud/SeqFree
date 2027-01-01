@@ -18,6 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DriveWatchdogCoverageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._prev_skip_drop = os.environ.get("SEQFREE_SKIP_WSL_DROP_CACHES")
+        os.environ["SEQFREE_SKIP_WSL_DROP_CACHES"] = "1"
+
+    def tearDown(self) -> None:
+        if self._prev_skip_drop is None:
+            os.environ.pop("SEQFREE_SKIP_WSL_DROP_CACHES", None)
+        else:
+            os.environ["SEQFREE_SKIP_WSL_DROP_CACHES"] = self._prev_skip_drop
+
     def _run_mock_job_until_watchdog_stops(
         self,
         jm: JobManager,

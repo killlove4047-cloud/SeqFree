@@ -33,11 +33,11 @@ class GuideAndModalLayoutTests(unittest.TestCase):
     def test_index_html_checklist_meta_and_version_bump(self) -> None:
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="express-checklist-meta"', html)
-        self.assertIn('/static/guide.css?v=3.1.1.1', html)
-        self.assertIn('/static/guide.js?v=3.1.1.1', html)
-        self.assertIn('/static/styles.css?v=3.1.1.1', html)
-        self.assertIn('/static/i18n.js?v=3.1.1.1', html)
-        self.assertIn('/static/app.js?v=3.1.1.1', html)
+        self.assertIn('/static/guide.css?v=3.2.0', html)
+        self.assertIn('/static/guide.js?v=3.2.0', html)
+        self.assertIn('/static/styles.css?v=3.2.0', html)
+        self.assertIn('/static/i18n.js?v=3.2.0', html)
+        self.assertIn('/static/app.js?v=3.2.0', html)
 
     def test_results_center_persistent_history_sidebar(self) -> None:
         html = (ROOT / "app" / "static" / "index.html").read_text(encoding="utf-8")

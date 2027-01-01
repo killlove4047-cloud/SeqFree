@@ -2,8 +2,8 @@ cff-version: 1.2.0
 message: "If you use SeqFree in your research, please cite this software alongside the underlying MutMap pipeline and any databases/tools used in your workflow."
 title: "SeqFree: Code-Free Desktop Workbench for Routine Plant Resequencing, Gene Cloning, Comparative Variant Mapping, and Marker Design"
 # Evolved from PhenoBSA v1.x. The concept DOI belongs to the upstream project.
-version: "3.1.1"
-date-released: "2026-12-26"
+version: "3.2.0"
+date-released: "2027-01-01"
 license: "GPL-3.0-or-later"
 repository-code: "https://github.com/killlove4047-cloud/SeqFree"
 doi: "10.5281/zenodo.25012994"

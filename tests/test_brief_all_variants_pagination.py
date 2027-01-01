@@ -170,7 +170,7 @@ class TestBriefAllVariantsPagination(unittest.TestCase):
             js_txt = fh.read()
         for token in ("brief-genes-pager", "brief-genes-pagesize", "btn-brief-genes-next", "brief-sites-pager"):
             self.assertIn(token, html_txt)
-        for token in ("async function loadBriefGenesPage", "async function loadBriefSitesPage", "Top 25 在前"):
+        for token in ("async function loadBriefGenesPage", "async function loadBriefSitesPage", "Top 25 排在首页"):
             self.assertIn(token, js_txt)
         self.assertNotIn("2. 优先受累突变基因列表（Top 25）", js_txt)
 

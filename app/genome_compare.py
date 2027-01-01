@@ -415,12 +415,18 @@ def parse_paf_cs_to_variants(
         "aligned_bp": total_aligned_bp,
         "matched_bp": total_matched_bp,
         "covered_ref_bp": cov_bases,
+        "outer_span_ref_bp": cov_bases,
         "coverage_pct": coverage_pct,
+        "outer_span_coverage_pct": coverage_pct,
+        "unresolved_ref_bp": 0,
         "identity_pct": identity_pct,
         "n_blocks": len(accepted_blocks),
         "n_snps": n_snps,
         "n_indels": n_indels,
         "n_svs": len(sv_records),
+        "n_svs_gt1kb": sum(1 for s in sv_records if s.get("sv_type") in ("SV_INS", "SV_DEL") and abs(int(s.get("sv_len") or 0)) > max_indel_len),
+        "n_sv_inversions": sum(1 for s in sv_records if s.get("sv_type") == "SV_INV"),
+        "n_unresolved_complex": 0,
         "chrom_pairs": chrom_pairs,
     }
     return variants, sv_records, stats
@@ -605,6 +611,43 @@ def _lis_anchor_chain(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return chain
 
 
+def _left_normalize_indel(
+    ref_seq: str,
+    pos1: int,
+    ref_allele: str,
+    alt_allele: str,
+) -> tuple[int, str, str]:
+    """按 Tan et al. (2015) 标准对 InDel 进行最简左对齐（left-alignment & parsimony）。"""
+    if len(ref_allele) == 1 and len(alt_allele) == 1:
+        return pos1, ref_allele, alt_allele
+    p = int(pos1)
+    r = ref_allele
+    a = alt_allele
+    n_seq = len(ref_seq)
+    if p < 1 or p > n_seq:
+        return p, r, a
+    # 1. 反复裁剪右侧相同碱基；若任一等位基因将变空且前面有碱基可借，则向左扩展 1 bp
+    while r and a and r[-1] == a[-1]:
+        if len(r) == 1 or len(a) == 1:
+            if p <= 1:
+                break
+            prev_base = ref_seq[p - 2]
+            if prev_base not in _VALID_BASES:
+                break
+            p -= 1
+            r = prev_base + r[:-1]
+            a = prev_base + a[:-1]
+        else:
+            r = r[:-1]
+            a = a[:-1]
+    # 2. 裁剪冗余左侧前缀（保留至少 1 bp 锚定碱基）
+    while len(r) >= 2 and len(a) >= 2 and r[0] == a[0]:
+        r = r[1:]
+        a = a[1:]
+        p += 1
+    return p, r, a
+
+
 def _emit_span_diffs(
     r_seq: str,
     q_seq: str,
@@ -688,13 +731,12 @@ def _emit_span_diffs(
                 if tpos0 >= 1 and not _pos_in_intervals(prior_intervals, tpos0 - 1):
                     anchor = r_seq[tpos0 - 1]
                     if anchor in _VALID_BASES and all(c in _VALID_BASES for c in q_core):
-                        ref_a = anchor
-                        alt_a = anchor + q_core
-                        key = (tname, tpos0, ref_a, alt_a)
+                        pos_n, ref_a, alt_a = _left_normalize_indel(r_seq, tpos0, anchor, anchor + q_core)
+                        key = (tname, pos_n, ref_a, alt_a)
                         if key not in variants_map:
                             variants_map[key] = {
                                 "chrom": tname,
-                                "pos": tpos0,
+                                "pos": pos_n,
                                 "ref": ref_a,
                                 "alt": alt_a,
                                 "qchrom": qname,
@@ -710,6 +752,9 @@ def _emit_span_diffs(
                     "end": tpos0 + 1,
                     "sv_type": "SV_INS",
                     "sv_len": qc_len,
+                    "ref_span_bp": 0,
+                    "query_span_bp": qc_len,
+                    "net_len_diff": qc_len,
                     "qchrom": qname,
                     "qpos": _to_qpos1(q_start + pref),
                     "qstrand": strand,
@@ -721,13 +766,12 @@ def _emit_span_diffs(
                 if tpos0 >= 1 and not _pos_in_intervals(prior_intervals, tpos0 - 1):
                     anchor = r_seq[tpos0 - 1]
                     if anchor in _VALID_BASES and all(c in _VALID_BASES for c in r_core):
-                        ref_a = anchor + r_core
-                        alt_a = anchor
-                        key = (tname, tpos0, ref_a, alt_a)
+                        pos_n, ref_a, alt_a = _left_normalize_indel(r_seq, tpos0, anchor + r_core, anchor)
+                        key = (tname, pos_n, ref_a, alt_a)
                         if key not in variants_map:
                             variants_map[key] = {
                                 "chrom": tname,
-                                "pos": tpos0,
+                                "pos": pos_n,
                                 "ref": ref_a,
                                 "alt": alt_a,
                                 "qchrom": qname,
@@ -743,6 +787,9 @@ def _emit_span_diffs(
                     "end": tpos0 + rc_len,
                     "sv_type": "SV_DEL",
                     "sv_len": -rc_len,
+                    "ref_span_bp": rc_len,
+                    "query_span_bp": 0,
+                    "net_len_diff": -rc_len,
                     "qchrom": qname,
                     "qpos": _to_qpos1(q_start + pref),
                     "qstrand": strand,
@@ -774,15 +821,84 @@ def _emit_span_diffs(
                             }
             return trim_bp + rc_len, trim_bp + rc_len - mismatches
 
-    # 过大非同源/缺口核心区间不跑全序列 DP，记录大 SV 摘要后跳过
+    # 过大非同源/缺口核心区间：v3.2.0 先检测局部染色体倒位（SV_INV），否则严格区分大片段 INS/DEL 与未解析复杂区间
     if rc_len > 4000 or qc_len > 4000:
         sv_diff = qc_len - rc_len
+        if allow_refine and rc_len >= 4000 and qc_len >= 4000 and 0.5 <= (qc_len / float(rc_len)) <= 2.0:
+            q_core_rc = _revcomp(q_core)
+            inv_k = 19
+            inv_mask = 0x1F if max(rc_len, qc_len) >= 50_000 else 0x07
+            rh_i, rp_i = _sampled_unique_kmers_numpy(r_core, k=inv_k, mask=inv_mask)
+            qh_i, qp_i = _sampled_unique_kmers_numpy(q_core_rc, k=inv_k, mask=inv_mask)
+            if len(rh_i) >= 15 and len(qh_i) >= 15:
+                _, ir_i, iq_i = np.intersect1d(rh_i, qh_i, assume_unique=True, return_indices=True)
+                if len(ir_i) >= 15:
+                    inv_pairs = list(zip(rp_i[ir_i].tolist(), qp_i[iq_i].tolist()))
+                    inv_lis = _lis_anchor_chain(inv_pairs)
+                    inv_chain: list[tuple[int, int]] = []
+                    for rp0, qp0 in inv_lis:
+                        if not inv_chain or (rp0 >= inv_chain[-1][0] + inv_k and qp0 >= inv_chain[-1][1] + inv_k):
+                            inv_chain.append((rp0, qp0))
+                    if len(inv_chain) >= 15:
+                        inv_span = (inv_chain[-1][0] + inv_k) - inv_chain[0][0]
+                        if inv_span >= int(0.30 * rc_len):
+                            inv_strand = "-" if strand == "+" else "+"
+                            sv_records.append({
+                                "chrom": tname,
+                                "start": r_start + pref + 1,
+                                "end": max(r_start + pref + 1, r_end - suff),
+                                "sv_type": "SV_INV",
+                                "sv_len": rc_len,
+                                "ref_span_bp": rc_len,
+                                "query_span_bp": qc_len,
+                                "net_len_diff": sv_diff,
+                                "qchrom": qname,
+                                "qpos": _to_qpos1(q_start + pref),
+                                "qstrand": inv_strand,
+                                "mapq": 55,
+                            })
+                            # 沿反向锚点链提取倒位区内部小变异并计入真实碱基比对量
+                            inv_aln = 0
+                            inv_mat = 0
+                            base_r = r_start + pref
+                            inv_spans: list[tuple[int, int, int, int]] = []
+                            if inv_chain[0][0] <= 2000 and inv_chain[0][1] <= 2000 and (inv_chain[0][0] > 0 or inv_chain[0][1] > 0):
+                                inv_spans.append((0, inv_chain[0][0], 0, inv_chain[0][1]))
+                            for idx_c, (rp0, qp0) in enumerate(inv_chain):
+                                inv_spans.append((rp0, rp0 + inv_k, qp0, qp0 + inv_k))
+                                if idx_c + 1 < len(inv_chain):
+                                    nrp0, nqp0 = inv_chain[idx_c + 1]
+                                    if rp0 + inv_k <= nrp0 and qp0 + inv_k <= nqp0:
+                                        inv_spans.append((rp0 + inv_k, nrp0, qp0 + inv_k, nqp0))
+                            tr_s = inv_chain[-1][0] + inv_k
+                            tq_s = inv_chain[-1][1] + inv_k
+                            if (rc_len - tr_s) <= 2000 and (qc_len - tq_s) <= 2000 and (tr_s < rc_len or tq_s < qc_len):
+                                inv_spans.append((tr_s, rc_len, tq_s, qc_len))
+                            for rs0, re0, qs0, qe0 in inv_spans:
+                                if rs0 > re0 or qs0 > qe0:
+                                    continue
+                                a0, m0 = _emit_span_diffs(
+                                    r_seq, q_core_rc, base_r + rs0, base_r + re0, qs0, qe0,
+                                    tname, qname, inv_strand, qc_len, max_indel_len,
+                                    prior_intervals, variants_map, sv_records, allow_refine=False,
+                                )
+                                inv_aln += a0
+                                inv_mat += m0
+                            return trim_bp + inv_aln, trim_bp + inv_mat
+
+        if abs(sv_diff) > max_indel_len:
+            sv_type = "SV_INS" if sv_diff > 0 else "SV_DEL"
+        else:
+            sv_type = "UNRESOLVED_COMPLEX"
         sv_records.append({
             "chrom": tname,
             "start": r_start + pref + 1,
             "end": max(r_start + pref + 1, r_end - suff),
-            "sv_type": "SV_INS" if sv_diff > 0 else ("SV_DEL" if sv_diff < 0 else "SV_DIV"),
+            "sv_type": sv_type,
             "sv_len": sv_diff,
+            "ref_span_bp": rc_len,
+            "query_span_bp": qc_len,
+            "net_len_diff": sv_diff,
             "qchrom": qname,
             "qpos": _to_qpos1(q_start + pref),
             "qstrand": strand,
@@ -839,12 +955,19 @@ def _emit_span_diffs(
                 return trim_bp + sub_aln, trim_bp + sub_mat
 
         sv_diff = qc_len - rc_len
+        if abs(sv_diff) > max_indel_len:
+            sv_type = "SV_INS" if sv_diff > 0 else "SV_DEL"
+        else:
+            sv_type = "UNRESOLVED_COMPLEX"
         sv_records.append({
             "chrom": tname,
             "start": r_start + pref + 1,
             "end": max(r_start + pref + 1, r_end - suff),
-            "sv_type": "SV_INS" if sv_diff > 0 else ("SV_DEL" if sv_diff < 0 else "SV_DIV"),
+            "sv_type": sv_type,
             "sv_len": sv_diff,
+            "ref_span_bp": rc_len,
+            "query_span_bp": qc_len,
+            "net_len_diff": sv_diff,
             "qchrom": qname,
             "qpos": _to_qpos1(q_start + pref),
             "qstrand": strand,
@@ -898,13 +1021,12 @@ def _emit_span_diffs(
                     anchor = r_seq[tpos0 - 1]
                     if anchor in _VALID_BASES and all(c in _VALID_BASES for c in r_frag + q_frag):
                         if max(r_fl, q_fl) <= max_indel_len:
-                            ref_a = anchor + r_frag
-                            alt_a = anchor + q_frag
-                            key = (tname, tpos0, ref_a, alt_a)
+                            pos_n, ref_a, alt_a = _left_normalize_indel(r_seq, tpos0, anchor + r_frag, anchor + q_frag)
+                            key = (tname, pos_n, ref_a, alt_a)
                             if key not in variants_map:
                                 variants_map[key] = {
                                     "chrom": tname,
-                                    "pos": tpos0,
+                                    "pos": pos_n,
                                     "ref": ref_a,
                                     "alt": alt_a,
                                     "qchrom": qname,
@@ -918,8 +1040,11 @@ def _emit_span_diffs(
                                 "chrom": tname,
                                 "start": tpos0 + 1,
                                 "end": tpos0 + r_fl,
-                                "sv_type": "SV_COMPLEX",
+                                "sv_type": "UNRESOLVED_COMPLEX" if abs(q_fl - r_fl) <= max_indel_len else ("SV_INS" if q_fl > r_fl else "SV_DEL"),
                                 "sv_len": q_fl - r_fl,
+                                "ref_span_bp": r_fl,
+                                "query_span_bp": q_fl,
+                                "net_len_diff": q_fl - r_fl,
                                 "qchrom": qname,
                                 "qpos": _to_qpos1(q_start + j1),
                                 "qstrand": strand,
@@ -933,13 +1058,12 @@ def _emit_span_diffs(
                 if ins_len <= max_indel_len:
                     anchor = r_seq[tpos0 - 1]
                     if anchor in _VALID_BASES and all(c in _VALID_BASES for c in q_frag):
-                        ref_a = anchor
-                        alt_a = anchor + q_frag
-                        key = (tname, tpos0, ref_a, alt_a)
+                        pos_n, ref_a, alt_a = _left_normalize_indel(r_seq, tpos0, anchor, anchor + q_frag)
+                        key = (tname, pos_n, ref_a, alt_a)
                         if key not in variants_map:
                             variants_map[key] = {
                                 "chrom": tname,
-                                "pos": tpos0,
+                                "pos": pos_n,
                                 "ref": ref_a,
                                 "alt": alt_a,
                                 "qchrom": qname,
@@ -955,6 +1079,9 @@ def _emit_span_diffs(
                         "end": tpos0,
                         "sv_type": "SV_INS",
                         "sv_len": ins_len,
+                        "ref_span_bp": 0,
+                        "query_span_bp": ins_len,
+                        "net_len_diff": ins_len,
                         "qchrom": qname,
                         "qpos": _to_qpos1(q_start + j1),
                         "qstrand": strand,
@@ -968,13 +1095,12 @@ def _emit_span_diffs(
                 if del_len <= max_indel_len:
                     anchor = r_seq[tpos0 - 1]
                     if anchor in _VALID_BASES and all(c in _VALID_BASES for c in r_frag):
-                        ref_a = anchor + r_frag
-                        alt_a = anchor
-                        key = (tname, tpos0, ref_a, alt_a)
+                        pos_n, ref_a, alt_a = _left_normalize_indel(r_seq, tpos0, anchor + r_frag, anchor)
+                        key = (tname, pos_n, ref_a, alt_a)
                         if key not in variants_map:
                             variants_map[key] = {
                                 "chrom": tname,
-                                "pos": tpos0,
+                                "pos": pos_n,
                                 "ref": ref_a,
                                 "alt": alt_a,
                                 "qchrom": qname,
@@ -990,6 +1116,9 @@ def _emit_span_diffs(
                         "end": tpos0 + del_len,
                         "sv_type": "SV_DEL",
                         "sv_len": -del_len,
+                        "ref_span_bp": del_len,
+                        "query_span_bp": 0,
+                        "net_len_diff": -del_len,
                         "qchrom": qname,
                         "qpos": _to_qpos1(q_start + j1),
                         "qstrand": strand,
@@ -1231,9 +1360,16 @@ def _align_genomes_python_native(
 
     ref_total_bp = sum(ref_lengths.values())
     cov_bases = sum(_merged_span(ivs) for ivs in covered_ref.values())
-    coverage_pct = round((cov_bases / ref_total_bp * 100.0), 2) if ref_total_bp > 0 else 0.0
+    outer_span_coverage_pct = round((cov_bases / ref_total_bp * 100.0), 2) if ref_total_bp > 0 else 0.0
+    # v3.2.0: coverage_pct 使用真实已比对参考碱基占比（不再将跳过的未解析/倒位跨度误计入覆盖率）
+    effective_aligned_ref_bp = min(ref_total_bp, total_aligned_bp)
+    coverage_pct = round((effective_aligned_ref_bp / ref_total_bp * 100.0), 2) if ref_total_bp > 0 else 0.0
     identity_pct = round((total_matched_bp / total_aligned_bp * 100.0), 2) if total_aligned_bp > 0 else 0.0
     n_snps = sum(1 for v in variants if len(v["ref"]) == 1 and len(v["alt"]) == 1)
+    n_svs_gt1kb = sum(1 for s in sv_records if s.get("sv_type") in ("SV_INS", "SV_DEL") and abs(int(s.get("sv_len") or 0)) > max_indel_len)
+    n_sv_inversions = sum(1 for s in sv_records if s.get("sv_type") == "SV_INV")
+    unresolved_recs = [s for s in sv_records if s.get("sv_type") == "UNRESOLVED_COMPLEX"]
+    unresolved_ref_bp = sum(int(s.get("ref_span_bp") or max(0, int(s.get("end", 0)) - int(s.get("start", 0)) + 1)) for s in unresolved_recs)
 
     stats = {
         "engine": "python_native",
@@ -1242,13 +1378,19 @@ def _align_genomes_python_native(
         "query_total_bp": sum(len(s) for s in qry_seqs.values()),
         "aligned_bp": total_aligned_bp,
         "matched_bp": total_matched_bp,
-        "covered_ref_bp": cov_bases,
+        "covered_ref_bp": effective_aligned_ref_bp,
+        "outer_span_ref_bp": cov_bases,
         "coverage_pct": coverage_pct,
+        "outer_span_coverage_pct": outer_span_coverage_pct,
+        "unresolved_ref_bp": unresolved_ref_bp,
         "identity_pct": identity_pct,
         "n_blocks": n_blocks,
         "n_snps": n_snps,
         "n_indels": len(variants) - n_snps,
         "n_svs": len(sv_records),
+        "n_svs_gt1kb": n_svs_gt1kb,
+        "n_sv_inversions": n_sv_inversions,
+        "n_unresolved_complex": len(unresolved_recs),
         "chrom_pairs": chrom_pairs[:40],
     }
     return variants, sv_records, stats
@@ -1518,18 +1660,32 @@ def write_sv_tsv(sv_tsv_path: str, sv_records: list[dict[str, Any]]) -> str:
     os.makedirs(os.path.dirname(os.path.abspath(sv_tsv_path)), exist_ok=True)
     with open(sv_tsv_path, "w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh, delimiter="\t")
-        writer.writerow(["chrom", "start", "end", "sv_type", "sv_len", "query_chrom", "query_pos", "strand", "mapq"])
+        writer.writerow([
+            "chrom", "start", "end", "sv_type", "sv_len",
+            "query_chrom", "query_pos", "strand", "mapq",
+            "ref_span_bp", "query_span_bp", "net_len_diff",
+        ])
         for sv in sv_records:
+            sv_len = int(sv.get("sv_len", 0) or 0)
+            ref_sp = sv.get("ref_span_bp")
+            if ref_sp is None:
+                ref_sp = max(0, int(sv.get("end", 0)) - int(sv.get("start", 0)) + 1) if sv.get("sv_type") != "SV_INS" else 0
+            qry_sp = sv.get("query_span_bp")
+            if qry_sp is None:
+                qry_sp = abs(sv_len) if sv.get("sv_type") == "SV_INS" else 0
             writer.writerow([
                 sv.get("chrom", ""),
                 sv.get("start", 0),
                 sv.get("end", 0),
                 sv.get("sv_type", ""),
-                sv.get("sv_len", 0),
+                sv_len,
                 sv.get("qchrom", ""),
                 sv.get("qpos", 0),
                 sv.get("qstrand", "+"),
                 sv.get("mapq", 0),
+                int(ref_sp),
+                int(qry_sp),
+                int(sv.get("net_len_diff", sv_len)),
             ])
     return sv_tsv_path
 
